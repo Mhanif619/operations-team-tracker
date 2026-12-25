@@ -1,181 +1,310 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
-
-type TaskStatus = "Pending" | "In Progress" | "Completed";
+import { useEffect, useMemo, useState } from "react";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 type Task = {
-  id: number;
+  id: string;
   title: string;
-  pic: string;
-  status: TaskStatus;
-  dueDate: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  due_date: string | null;
+  assignee_id: string | null;
+  attachment_path: string | null;
+  created_at: string;
 };
 
 type Member = {
-  id: number;
+  id: string;
   name: string;
-  role: string;
+  role: string | null;
+  email: string | null;
+  color: string | null;
+  created_at: string;
 };
 
-type Page = "Dashboard" | "All Tasks" | "Team Members" | "Reports";
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+
+const supabase: SupabaseClient | null =
+  supabaseUrl && supabaseKey
+    ? createClient(supabaseUrl, supabaseKey)
+    : null;
+
+const statuses = ["Pending", "In Progress", "Completed"];
+const priorities = ["Low", "Medium", "High"];
 
 export default function Home() {
-  const [page, setPage] = useState<Page>("Dashboard");
-
+  const [page, setPage] = useState("Dashboard");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const [title, setTitle] = useState("");
-  const [pic, setPic] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState("Medium");
   const [dueDate, setDueDate] = useState("");
+  const [assigneeId, setAssigneeId] = useState("");
 
   const [memberName, setMemberName] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
   const [memberRole, setMemberRole] = useState("");
 
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("All");
+  const [filter, setFilter] = useState("All");
 
-  const total = tasks.length;
-  const pending = tasks.filter(t => t.status === "Pending").length;
-  const progress = tasks.filter(t => t.status === "In Progress").length;
-  const completed = tasks.filter(t => t.status === "Completed").length;
-
-  const completionRate = total
-    ? Math.round((completed / total) * 100)
-    : 0;
-
-  const filteredTasks = useMemo(() => {
-    return tasks.filter(task => {
-      const matchesSearch =
-        task.title.toLowerCase().includes(search.toLowerCase()) ||
-        task.pic.toLowerCase().includes(search.toLowerCase());
-
-      const matchesStatus =
-        filterStatus === "All" || task.status === filterStatus;
-
-      return matchesSearch && matchesStatus;
-    });
-  }, [tasks, search, filterStatus]);
-
-  function addTask() {
-    if (!title.trim()) {
-      alert("Please enter a task description.");
+  async function loadData() {
+    if (!supabase) {
+      setError(
+        "Supabase environment variables belum dikonfigurasi. Semak NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY di Vercel."
+      );
+      setLoading(false);
       return;
     }
 
-    setTasks(current => [
-      ...current,
-      {
-        id: Date.now(),
-        title: title.trim(),
-        pic: pic.trim(),
-        dueDate,
-        status: "Pending"
-      }
+    setLoading(true);
+    setError("");
+
+    const [taskResult, memberResult] = await Promise.all([
+      supabase.from("tasks").select("*").order("created_at", { ascending: false }),
+      supabase.from("members").select("*").order("created_at", { ascending: false }),
     ]);
 
-    setTitle("");
-    setPic("");
-    setDueDate("");
+    if (taskResult.error || memberResult.error) {
+      setError(
+        taskResult.error?.message ||
+          memberResult.error?.message ||
+          "Gagal mendapatkan data."
+      );
+    } else {
+      setTasks((taskResult.data || []) as Task[]);
+      setMembers((memberResult.data || []) as Member[]);
+    }
+
+    setLoading(false);
   }
 
-  function updateTaskStatus(id: number, status: TaskStatus) {
-    setTasks(current =>
-      current.map(task =>
-        task.id === id ? { ...task, status } : task
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  function showNotice(message: string) {
+    setNotice(message);
+    window.setTimeout(() => setNotice(""), 3500);
+  }
+
+  async function addTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!supabase || !title.trim()) return;
+
+    const { data, error } = await supabase
+      .from("tasks")
+      .insert({
+        title: title.trim(),
+        description: description.trim() || null,
+        status: "Pending",
+        priority,
+        due_date: dueDate || null,
+        assignee_id: assigneeId || null,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      showNotice("Gagal tambah task: " + error.message);
+      return;
+    }
+
+    setTasks((current) => [data as Task, ...current]);
+    setTitle("");
+    setDescription("");
+    setPriority("Medium");
+    setDueDate("");
+    setAssigneeId("");
+    showNotice("Task berjaya ditambah!");
+  }
+
+  async function updateTaskStatus(id: string, status: string) {
+    if (!supabase) return;
+
+    const { error } = await supabase
+      .from("tasks")
+      .update({ status })
+      .eq("id", id);
+
+    if (error) {
+      showNotice("Gagal kemas kini status: " + error.message);
+      return;
+    }
+
+    setTasks((current) =>
+      current.map((task) => (task.id === id ? { ...task, status } : task))
+    );
+    showNotice("Status task dikemas kini.");
+  }
+
+  async function deleteTask(id: string) {
+    if (!supabase || !confirm("Betul nak delete task ini?")) return;
+
+    const { error } = await supabase.from("tasks").delete().eq("id", id);
+
+    if (error) {
+      showNotice("Gagal delete task: " + error.message);
+      return;
+    }
+
+    setTasks((current) => current.filter((task) => task.id !== id));
+    showNotice("Task berjaya dipadam.");
+  }
+
+  async function addMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!supabase || !memberName.trim()) return;
+
+    const colors = ["#176b4d", "#2878a8", "#a56b20", "#7655a5", "#b34d62"];
+    const color = colors[members.length % colors.length];
+
+    const { data, error } = await supabase
+      .from("members")
+      .insert({
+        name: memberName.trim(),
+        email: memberEmail.trim() || null,
+        role: memberRole.trim() || null,
+        color,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      showNotice("Gagal tambah ahli: " + error.message);
+      return;
+    }
+
+    setMembers((current) => [data as Member, ...current]);
+    setMemberName("");
+    setMemberEmail("");
+    setMemberRole("");
+    showNotice("Ahli team berjaya ditambah!");
+  }
+
+  async function deleteMember(id: string) {
+    if (!supabase || !confirm("Betul nak delete ahli team ini?")) return;
+
+    // Kosongkan tugasan ahli ini dahulu supaya tugasan tidak terikat
+    // kepada ahli yang sudah dipadam.
+    const { error: taskError } = await supabase
+      .from("tasks")
+      .update({ assignee_id: null })
+      .eq("assignee_id", id);
+
+    if (taskError) {
+      showNotice("Gagal kemas kini tugasan ahli: " + taskError.message);
+      return;
+    }
+
+    const { error } = await supabase.from("members").delete().eq("id", id);
+
+    if (error) {
+      showNotice("Gagal delete ahli: " + error.message);
+      return;
+    }
+
+    setTasks((current) =>
+      current.map((task) =>
+        task.assignee_id === id ? { ...task, assignee_id: null } : task
       )
     );
+    setMembers((current) => current.filter((member) => member.id !== id));
+    showNotice("Ahli team berjaya dipadam.");
   }
 
-  function deleteTask(id: number) {
-    if (window.confirm("Are you sure you want to delete this task?")) {
-      setTasks(current => current.filter(task => task.id !== id));
-    }
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((task) => {
+      const member = members.find((m) => m.id === task.assignee_id);
+      const matchesSearch =
+        task.title.toLowerCase().includes(search.toLowerCase()) ||
+        (member?.name || "").toLowerCase().includes(search.toLowerCase());
+
+      const matchesFilter = filter === "All" || task.status === filter;
+      return matchesSearch && matchesFilter;
+    });
+  }, [tasks, members, search, filter]);
+
+  const completed = tasks.filter((t) => t.status === "Completed").length;
+  const pending = tasks.filter((t) => t.status === "Pending").length;
+  const inProgress = tasks.filter((t) => t.status === "In Progress").length;
+  const completionRate = tasks.length
+    ? Math.round((completed / tasks.length) * 100)
+    : 0;
+
+  function memberNameFor(id: string | null) {
+    return members.find((m) => m.id === id)?.name || "Unassigned";
   }
 
-  function addMember() {
-    if (!memberName.trim()) {
-      alert("Please enter a member name.");
-      return;
-    }
-
-    setMembers(current => [
-      ...current,
-      {
-        id: Date.now(),
-        name: memberName.trim(),
-        role: memberRole.trim() || "Team Member"
-      }
-    ]);
-
-    setMemberName("");
-    setMemberRole("");
-  }
-
-  function deleteMember(id: number) {
-    if (window.confirm("Are you sure you want to remove this member?")) {
-      setMembers(current => current.filter(member => member.id !== id));
-    }
-  }
-
-  function statusClass(status: string) {
-    return status.toLowerCase().replace(" ", "-");
+  function initials(name: string) {
+    return name
+      .split(" ")
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word[0])
+      .join("")
+      .toUpperCase();
   }
 
   function TaskTable({ items }: { items: Task[] }) {
+    if (items.length === 0) {
+      return <div className="empty">No tasks found. Add your first task above.</div>;
+    }
+
     return (
-      <div className="table-wrap">
+      <div className="tableWrap">
         <table>
           <thead>
             <tr>
-              <th>TASK DESCRIPTION</th>
-              <th>PERSON IN CHARGE</th>
-              <th>DUE DATE</th>
-              <th>STATUS</th>
-              <th>ACTION</th>
+              <th>Task</th>
+              <th>Assigned To</th>
+              <th>Due Date</th>
+              <th>Priority</th>
+              <th>Status</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            {items.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="empty">
-                  <div className="empty-icon">☷</div>
-                  <strong>No tasks found</strong>
-                  <p>Add a new task or change your search.</p>
+            {items.map((task) => (
+              <tr key={task.id}>
+                <td>
+                  <strong>{task.title}</strong>
+                  {task.description && <small>{task.description}</small>}
+                </td>
+                <td>{memberNameFor(task.assignee_id)}</td>
+                <td>{task.due_date || "—"}</td>
+                <td>
+                  <span className={"priority " + task.priority.toLowerCase()}>
+                    {task.priority}
+                  </span>
+                </td>
+                <td>
+                  <select
+                    className="statusSelect"
+                    value={task.status}
+                    onChange={(e) => updateTaskStatus(task.id, e.target.value)}
+                  >
+                    {statuses.map((status) => (
+                      <option key={status}>{status}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <button className="deleteBtn" onClick={() => deleteTask(task.id)}>
+                    Delete
+                  </button>
                 </td>
               </tr>
-            ) : (
-              items.map(task => (
-                <tr key={task.id}>
-                  <td className="task-name">{task.title}</td>
-                  <td>{task.pic || "—"}</td>
-                  <td>{task.dueDate || "—"}</td>
-                  <td>
-                    <select
-                      className={`status ${statusClass(task.status)}`}
-                      value={task.status}
-                      onChange={e =>
-                        updateTaskStatus(task.id, e.target.value as TaskStatus)
-                      }
-                    >
-                      <option>Pending</option>
-                      <option>In Progress</option>
-                      <option>Completed</option>
-                    </select>
-                  </td>
-                  <td>
-                    <button
-                      className="delete-btn"
-                      onClick={() => deleteTask(task.id)}
-                    >
-                      🗑 Delete
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
+            ))}
           </tbody>
         </table>
       </div>
@@ -185,567 +314,420 @@ export default function Home() {
   function StatCard({
     label,
     value,
-    icon,
-    note
+    color,
+    symbol,
   }: {
     label: string;
-    value: number;
-    icon: string;
-    note: string;
+    value: number | string;
+    color: string;
+    symbol: string;
   }) {
     return (
-      <div className="stat-card">
-        <div className="stat-top">
-          <span>{label}</span>
-          <b>{icon}</b>
+      <div className="statCard">
+        <div>
+          <span className="statLabel">{label}</span>
+          <div className="statValue">{value}</div>
         </div>
-        <h2>{value}</h2>
-        <small>{note}</small>
+        <div className="statIcon" style={{ background: color }}>
+          {symbol}
+        </div>
       </div>
     );
   }
 
   return (
-    <main className="app">
+    <main className="appShell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-icon">O</div>
+          <div className="brandIcon">O</div>
           <div>
-            <h2>OPERATIONS</h2>
-            <span>MANAGEMENT HUB</span>
+            <strong>Operations</strong>
+            <span>TEAM TRACKER</span>
           </div>
         </div>
 
-        <p className="nav-label">MAIN MENU</p>
-
-        {(["Dashboard", "All Tasks", "Team Members", "Reports"] as Page[]).map(item => (
+        <div className="navLabel">WORKSPACE</div>
+        {["Dashboard", "All Tasks", "Team Members", "Reports"].map((item) => (
           <button
             key={item}
-            className={`nav-item ${page === item ? "active" : ""}`}
+            className={"navButton " + (page === item ? "active" : "")}
             onClick={() => setPage(item)}
           >
-            <span>
-              {item === "Dashboard" ? "▦" :
-               item === "All Tasks" ? "☷" :
-               item === "Team Members" ? "♙" : "▥"}
-            </span>
+            <span className="navDot">{item === "Dashboard" ? "▦" : item === "All Tasks" ? "☷" : item === "Team Members" ? "♧" : "▤"}</span>
             {item}
           </button>
         ))}
 
-        <div className="sidebar-bottom">
-          <div className="profile">
-            <div className="avatar">OT</div>
-            <div>
-              <strong>Operations Team</strong>
-              <small>Administrator</small>
-            </div>
-          </div>
+        <div className="sidebarBottom">
+          <div className="onlineDot" />
+          <span>Connected workspace</span>
         </div>
       </aside>
 
-      <section className="main-content">
+      <section className="mainArea">
         <header className="topbar">
           <div>
-            <span className="breadcrumb">Workspace /</span>
-            <strong>{page}</strong>
+            <div className="breadcrumb">Workspace / {page}</div>
+            <h1>{page}</h1>
           </div>
-          <div className="top-user">
-            <span>●</span> Admin
-          </div>
+          <button className="refreshBtn" onClick={loadData}>↻ Refresh data</button>
         </header>
 
-        <div className="content">
+        {notice && <div className="notice">{notice}</div>}
+        {error && <div className="errorBox">{error}</div>}
 
-          {page === "Dashboard" && (
-            <>
-              <div className="welcome">
-                <div>
-                  <p className="eyebrow">OPERATIONS OVERVIEW</p>
-                  <h1>Good day, Team! 👋</h1>
-                  <p>Manage your operations and track team performance.</p>
-                </div>
-                <div className="welcome-date">
-                  <span>WORKSPACE</span>
-                  <strong>Operations Dashboard</strong>
-                </div>
-              </div>
-
-              <div className="stats">
-                <StatCard label="Total Tasks" value={total} icon="▦" note="All assigned tasks" />
-                <StatCard label="Pending" value={pending} icon="◷" note="Awaiting action" />
-                <StatCard label="In Progress" value={progress} icon="↗" note="Currently ongoing" />
-                <StatCard label="Completed" value={completed} icon="✓" note="Successfully completed" />
-              </div>
-
-              <section className="panel">
-                <div className="panel-heading">
+        {loading ? (
+          <div className="loading">Loading your workspace...</div>
+        ) : (
+          <>
+            {page === "Dashboard" && (
+              <>
+                <div className="welcome">
                   <div>
-                    <h2>Recent Tasks</h2>
-                    <p>Your latest task activities.</p>
+                    <span className="eyebrow">OPERATIONS OVERVIEW</span>
+                    <h2>Good work starts with a clear plan.</h2>
+                    <p>Track your team's progress and keep every task moving.</p>
                   </div>
-                  <button className="text-btn" onClick={() => setPage("All Tasks")}>
-                    View All Tasks →
-                  </button>
-                </div>
-                <TaskTable items={[...tasks].slice(-5).reverse()} />
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Task Overview</h2>
-                    <p>Current completion performance.</p>
-                  </div>
-                  <strong className="rate">{completionRate}%</strong>
-                </div>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${completionRate}%` }} />
-                </div>
-                <div className="overview-labels">
-                  <span>{completed} completed</span>
-                  <span>{total} total tasks</span>
-                </div>
-              </section>
-            </>
-          )}
-
-          {page === "All Tasks" && (
-            <>
-              <div className="page-heading">
-                <p className="eyebrow">TASK MANAGEMENT</p>
-                <h1>All Tasks</h1>
-                <p>Manage, search and monitor all team assignments.</p>
-              </div>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Create New Task</h2>
-                    <p>Enter the task details below.</p>
-                  </div>
+                  <div className="welcomeMark">✓</div>
                 </div>
 
-                <div className="task-form">
-                  <div className="field title-field">
-                    <label>Task Description</label>
-                    <input
-                      placeholder="Enter task description..."
-                      value={title}
-                      onChange={e => setTitle(e.target.value)}
-                    />
+                <div className="statsGrid">
+                  <StatCard label="Total Tasks" value={tasks.length} color="#e5f2eb" symbol="☷" />
+                  <StatCard label="Pending" value={pending} color="#fff2d9" symbol="◷" />
+                  <StatCard label="In Progress" value={inProgress} color="#e4eff8" symbol="↗" />
+                  <StatCard label="Completed" value={completed} color="#e5f2eb" symbol="✓" />
+                </div>
+
+                <div className="dashboardGrid">
+                  <div className="panel">
+                    <div className="panelHeading">
+                      <div>
+                        <h3>Recent Tasks</h3>
+                        <p>Your latest team activities</p>
+                      </div>
+                      <button className="textBtn" onClick={() => setPage("All Tasks")}>View all →</button>
+                    </div>
+                    <TaskTable items={tasks.slice(0, 5)} />
                   </div>
-                  <div className="field">
-                    <label>Person In Charge</label>
-                    <input
-                      placeholder="Enter PIC name"
-                      value={pic}
-                      onChange={e => setPic(e.target.value)}
-                      list="member-list"
-                    />
-                    <datalist id="member-list">
-                      {members.map(member => (
-                        <option key={member.id} value={member.name} />
+
+                  <div className="panel progressPanel">
+                    <h3>Completion Overview</h3>
+                    <p>Overall task completion</p>
+                    <div className="progressNumber">{completionRate}%</div>
+                    <div className="progressTrack">
+                      <div className="progressFill" style={{ width: completionRate + "%" }} />
+                    </div>
+                    <div className="progressFoot">
+                      <span>{completed} completed</span>
+                      <span>{tasks.length} total</span>
+                    </div>
+                    <div className="teamSummary">
+                      <strong>Team Members</strong>
+                      <span>{members.length} members registered</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {page === "All Tasks" && (
+              <>
+                <div className="panel formPanel">
+                  <div className="panelHeading">
+                    <div>
+                      <h3>Create New Task</h3>
+                      <p>Add a task and assign it to a team member.</p>
+                    </div>
+                  </div>
+                  <form onSubmit={addTask} className="taskForm">
+                    <label>
+                      Task Title *
+                      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter task title" required />
+                    </label>
+                    <label>
+                      Description
+                      <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add a short description" />
+                    </label>
+                    <label>
+                      Assigned To
+                      <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+                        <option value="">Unassigned</option>
+                        {members.map((member) => (
+                          <option key={member.id} value={member.id}>{member.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Due Date
+                      <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                    </label>
+                    <label>
+                      Priority
+                      <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+                        {priorities.map((p) => <option key={p}>{p}</option>)}
+                      </select>
+                    </label>
+                    <button className="primaryBtn" type="submit">＋ Add Task</button>
+                  </form>
+                </div>
+
+                <div className="panel">
+                  <div className="panelHeading taskHeading">
+                    <div>
+                      <h3>All Tasks</h3>
+                      <p>Manage and monitor your team's tasks.</p>
+                    </div>
+                    <div className="filters">
+                      <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search task or PIC..." />
+                      <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+                        <option>All</option>
+                        {statuses.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <TaskTable items={filteredTasks} />
+                </div>
+              </>
+            )}
+
+            {page === "Team Members" && (
+              <>
+                <div className="panel formPanel">
+                  <div className="panelHeading">
+                    <div>
+                      <h3>Add Team Member</h3>
+                      <p>Register a new member in your workspace.</p>
+                    </div>
+                  </div>
+                  <form onSubmit={addMember} className="memberForm">
+                    <label>
+                      Full Name *
+                      <input value={memberName} onChange={(e) => setMemberName(e.target.value)} placeholder="Enter member name" required />
+                    </label>
+                    <label>
+                      Email
+                      <input type="email" value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} placeholder="name@company.com" />
+                    </label>
+                    <label>
+                      Role
+                      <input value={memberRole} onChange={(e) => setMemberRole(e.target.value)} placeholder="e.g. Operations Executive" />
+                    </label>
+                    <button className="primaryBtn" type="submit">＋ Add Member</button>
+                  </form>
+                </div>
+
+                <div className="panel">
+                  <div className="panelHeading">
+                    <div>
+                      <h3>Team Directory</h3>
+                      <p>{members.length} registered team members</p>
+                    </div>
+                  </div>
+                  {members.length === 0 ? (
+                    <div className="empty">No team members yet. Add your first member above.</div>
+                  ) : (
+                    <div className="memberGrid">
+                      {members.map((member) => {
+                        const assigned = tasks.filter((t) => t.assignee_id === member.id).length;
+                        return (
+                          <div className="memberCard" key={member.id}>
+                            <div className="memberTop">
+                              <div className="avatar" style={{ background: member.color || "#176b4d" }}>
+                                {initials(member.name)}
+                              </div>
+                              <button className="deleteBtn" onClick={() => deleteMember(member.id)}>Delete</button>
+                            </div>
+                            <h3>{member.name}</h3>
+                            <p>{member.role || "Team Member"}</p>
+                            <div className="memberEmail">{member.email || "No email added"}</div>
+                            <div className="memberTasks">{assigned} assigned tasks</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {page === "Reports" && (
+              <>
+                <div className="statsGrid">
+                  <StatCard label="Total Tasks" value={tasks.length} color="#e5f2eb" symbol="☷" />
+                  <StatCard label="Completed" value={completed} color="#e5f2eb" symbol="✓" />
+                  <StatCard label="In Progress" value={inProgress} color="#e4eff8" symbol="↗" />
+                  <StatCard label="Pending" value={pending} color="#fff2d9" symbol="◷" />
+                </div>
+                <div className="dashboardGrid">
+                  <div className="panel">
+                    <h3>Task Status Breakdown</h3>
+                    <p className="muted">Current distribution of all tasks</p>
+                    {statuses.map((status) => {
+                      const count = tasks.filter((t) => t.status === status).length;
+                      const percent = tasks.length ? (count / tasks.length) * 100 : 0;
+                      return (
+                        <div className="reportRow" key={status}>
+                          <div className="reportLabel"><span>{status}</span><strong>{count}</strong></div>
+                          <div className="progressTrack"><div className="progressFill" style={{ width: percent + "%" }} /></div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="panel progressPanel">
+                    <h3>Completion Rate</h3>
+                    <div className="progressNumber">{completionRate}%</div>
+                    <div className="progressTrack">
+                      <div className="progressFill" style={{ width: completionRate + "%" }} />
+                    </div>
+                    <p className="muted">{completed} out of {tasks.length} tasks completed.</p>
+                  </div>
+                </div>
+                <div className="panel">
+                  <div className="panelHeading">
+                    <div>
+                      <h3>Team Workload</h3>
+                      <p>Tasks assigned to each team member</p>
+                    </div>
+                  </div>
+                  {members.length === 0 ? (
+                    <div className="empty">No team members registered.</div>
+                  ) : (
+                    <div className="workloadList">
+                      {members.map((member) => (
+                        <div className="workloadItem" key={member.id}>
+                          <span>{member.name}</span>
+                          <strong>{tasks.filter((t) => t.assignee_id === member.id).length} tasks</strong>
+                        </div>
                       ))}
-                    </datalist>
-                  </div>
-                  <div className="field">
-                    <label>Due Date</label>
-                    <input
-                      type="date"
-                      value={dueDate}
-                      onChange={e => setDueDate(e.target.value)}
-                    />
-                  </div>
-                  <button className="add-btn" onClick={addTask}>+ Add Task</button>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Task Directory</h2>
-                    <p>{total} tasks in your workspace.</p>
-                  </div>
-                  <span className="task-count">{filteredTasks.length} SHOWN</span>
-                </div>
-
-                <div className="filters">
-                  <input
-                    className="search-input"
-                    placeholder="Search task or PIC..."
-                    value={search}
-                    onChange={e => setSearch(e.target.value)}
-                  />
-                  <select
-                    className="filter-select"
-                    value={filterStatus}
-                    onChange={e => setFilterStatus(e.target.value)}
-                  >
-                    <option>All</option>
-                    <option>Pending</option>
-                    <option>In Progress</option>
-                    <option>Completed</option>
-                  </select>
-                </div>
-
-                <TaskTable items={filteredTasks} />
-              </section>
-            </>
-          )}
-
-          {page === "Team Members" && (
-            <>
-              <div className="page-heading">
-                <p className="eyebrow">TEAM DIRECTORY</p>
-                <h1>Team Members</h1>
-                <p>Manage your operations team members and their roles.</p>
-              </div>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Add Team Member</h2>
-                    <p>Register a new member in your team directory.</p>
-                  </div>
-                </div>
-
-                <div className="member-form">
-                  <div className="field">
-                    <label>Full Name</label>
-                    <input
-                      placeholder="Enter member name"
-                      value={memberName}
-                      onChange={e => setMemberName(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Position / Role</label>
-                    <input
-                      placeholder="e.g. Operations Executive"
-                      value={memberRole}
-                      onChange={e => setMemberRole(e.target.value)}
-                    />
-                  </div>
-                  <button className="add-btn" onClick={addMember}>+ Add Member</button>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Team Directory</h2>
-                    <p>{members.length} registered team members.</p>
-                  </div>
-                  <span className="task-count">{members.length} MEMBERS</span>
-                </div>
-
-                {members.length === 0 ? (
-                  <div className="empty">
-                    <div className="empty-icon">♙</div>
-                    <strong>No team members yet</strong>
-                    <p>Add your first team member using the form above.</p>
-                  </div>
-                ) : (
-                  <div className="member-grid">
-                    {members.map(member => (
-                      <div className="member-card" key={member.id}>
-                        <div className="member-avatar">
-                          {member.name.charAt(0).toUpperCase()}
-                        </div>
-                        <div className="member-info">
-                          <strong>{member.name}</strong>
-                          <span>{member.role}</span>
-                          <small>
-                            {tasks.filter(t => t.pic.toLowerCase() === member.name.toLowerCase()).length} assigned tasks
-                          </small>
-                        </div>
-                        <button
-                          className="delete-btn"
-                          onClick={() => deleteMember(member.id)}
-                        >
-                          🗑 Remove
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-
-          {page === "Reports" && (
-            <>
-              <div className="page-heading">
-                <p className="eyebrow">PERFORMANCE ANALYTICS</p>
-                <h1>Reports</h1>
-                <p>Review task progress and team workload.</p>
-              </div>
-
-              <div className="stats">
-                <StatCard label="Total Tasks" value={total} icon="▦" note="All recorded tasks" />
-                <StatCard label="Pending" value={pending} icon="◷" note="Tasks awaiting action" />
-                <StatCard label="In Progress" value={progress} icon="↗" note="Tasks being worked on" />
-                <StatCard label="Completed" value={completed} icon="✓" note="Tasks completed" />
-              </div>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Completion Rate</h2>
-                    <p>Percentage of tasks completed.</p>
-                  </div>
-                  <strong className="rate">{completionRate}%</strong>
-                </div>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${completionRate}%` }} />
-                </div>
-                <div className="overview-labels">
-                  <span>{completed} completed</span>
-                  <span>{total - completed} remaining</span>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Status Breakdown</h2>
-                    <p>Distribution of tasks by current status.</p>
-                  </div>
-                </div>
-
-                {[
-                  { label: "Pending", value: pending },
-                  { label: "In Progress", value: progress },
-                  { label: "Completed", value: completed }
-                ].map(item => (
-                  <div className="report-row" key={item.label}>
-                    <div className="report-label">
-                      <strong>{item.label}</strong>
-                      <span>{item.value} tasks · {total ? Math.round(item.value / total * 100) : 0}%</span>
                     </div>
-                    <div className="progress-track">
-                      <div
-                        className="progress-fill"
-                        style={{ width: `${total ? item.value / total * 100 : 0}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Team Workload</h2>
-                    <p>Tasks assigned to each registered team member.</p>
-                  </div>
+                  )}
                 </div>
-
-                {members.length === 0 ? (
-                  <div className="empty">
-                    <strong>No team member data available</strong>
-                    <p>Add team members and assign tasks to see workload reports.</p>
-                  </div>
-                ) : (
-                  members.map(member => {
-                    const assigned = tasks.filter(
-                      t => t.pic.toLowerCase() === member.name.toLowerCase()
-                    ).length;
-
-                    return (
-                      <div className="report-row" key={member.id}>
-                        <div className="report-label">
-                          <strong>{member.name}</strong>
-                          <span>{assigned} assigned tasks</span>
-                        </div>
-                        <div className="progress-track">
-                          <div
-                            className="progress-fill"
-                            style={{ width: `${total ? assigned / total * 100 : 0}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Task Report Details</h2>
-                    <p>Full task listing for your report.</p>
-                  </div>
-                </div>
-                <TaskTable items={tasks} />
-              </section>
-            </>
-          )}
-
-          <footer>
-            © 2026 Operations Management Hub. All rights reserved.
-          </footer>
-        </div>
+              </>
+            )}
+          </>
+        )}
       </section>
 
       <style jsx global>{`
         * { box-sizing: border-box; }
-        body {
-          margin: 0;
-          font-family: Arial, sans-serif;
-          background: #f4f7f5;
-          color: #20332a;
-        }
+        body { margin: 0; background: #f5f7f5; color: #20342b; font-family: Arial, Helvetica, sans-serif; }
         button, input, select { font: inherit; }
-        .app { min-height: 100vh; display: flex; }
-        .sidebar {
-          width: 245px;
-          background: #123d2b;
-          color: white;
-          padding: 28px 18px;
-          display: flex;
-          flex-direction: column;
-          flex-shrink: 0;
+        button { cursor: pointer; }
+        .appShell { min-height: 100vh; display: flex; }
+        .sidebar { width: 245px; background: #123d2e; color: white; padding: 28px 18px; display: flex; flex-direction: column; flex-shrink: 0; }
+        .brand { display: flex; align-items: center; gap: 12px; padding: 0 10px 38px; }
+        .brandIcon { width: 39px; height: 39px; border-radius: 12px; background: #d9eee2; color: #123d2e; display: grid; place-items: center; font-size: 22px; font-weight: 800; }
+        .brand strong { display: block; font-size: 16px; letter-spacing: .2px; }
+        .brand span { display: block; font-size: 9px; letter-spacing: 2px; color: #a9c7b8; margin-top: 4px; }
+        .navLabel { color: #8eafa0; font-size: 10px; letter-spacing: 1.5px; padding: 0 12px 12px; }
+        .navButton { width: 100%; border: 0; background: transparent; color: #c4d8ce; padding: 13px 12px; border-radius: 9px; text-align: left; display: flex; align-items: center; gap: 13px; margin-bottom: 5px; font-size: 13px; }
+        .navButton:hover, .navButton.active { background: #245541; color: white; }
+        .navButton.active { box-shadow: inset 3px 0 #a7d6b9; }
+        .navDot { width: 20px; text-align: center; font-size: 17px; }
+        .sidebarBottom { margin-top: auto; border-top: 1px solid #315d49; padding: 20px 8px 0; color: #b5cfc1; font-size: 11px; display: flex; gap: 9px; align-items: center; }
+        .onlineDot { width: 7px; height: 7px; border-radius: 50%; background: #76d6a0; }
+        .mainArea { flex: 1; min-width: 0; padding: 32px 38px 55px; max-width: 1600px; margin: 0 auto; }
+        .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 27px; }
+        .breadcrumb { color: #8b9991; font-size: 11px; margin-bottom: 7px; }
+        h1 { font-size: 27px; margin: 0; color: #193d2e; }
+        h2 { font-size: 25px; margin: 8px 0; }
+        h3 { font-size: 15px; margin: 0; color: #244434; }
+        p { color: #829087; font-size: 12px; margin: 7px 0 0; }
+        .refreshBtn { background: white; border: 1px solid #dce5df; color: #315b45; padding: 10px 14px; border-radius: 8px; font-size: 11px; }
+        .welcome { background: linear-gradient(110deg, #e5f1e9, #f2f7f3); border: 1px solid #dcebe0; border-radius: 13px; padding: 25px 29px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+        .eyebrow { color: #5b896e; letter-spacing: 1.5px; font-size: 9px; font-weight: bold; }
+        .welcome p { color: #6d8074; }
+        .welcomeMark { width: 54px; height: 54px; border-radius: 50%; background: #d1e6d8; color: #276344; display: grid; place-items: center; font-size: 27px; }
+        .statsGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .statCard { background: white; border: 1px solid #e8eee9; border-radius: 11px; padding: 19px; display: flex; justify-content: space-between; align-items: center; }
+        .statLabel { color: #829087; font-size: 11px; }
+        .statValue { font-size: 26px; font-weight: 700; color: #244434; margin-top: 8px; }
+        .statIcon { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: #315b45; font-size: 19px; }
+        .dashboardGrid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(230px, 1fr); gap: 17px; margin-bottom: 18px; }
+        .panel { background: white; border: 1px solid #e8eee9; border-radius: 11px; padding: 21px; margin-bottom: 18px; min-width: 0; }
+        .panelHeading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 18px; }
+        .textBtn { border: 0; background: none; color: #347451; font-size: 11px; font-weight: bold; }
+        .tableWrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; text-align: left; min-width: 690px; }
+        th { color: #87948c; font-size: 10px; font-weight: 600; padding: 12px 10px; background: #f8faf8; }
+        td { border-top: 1px solid #edf1ee; padding: 13px 10px; font-size: 11px; color: #586b60; }
+        td strong { color: #294637; font-size: 11px; display: block; }
+        td small { display: block; color: #99a49d; margin-top: 4px; max-width: 190px; }
+        .statusSelect, .filters select { border: 1px solid #e1e9e3; border-radius: 6px; padding: 7px; background: #fff; color: #42614f; font-size: 10px; }
+        .priority { padding: 5px 8px; border-radius: 20px; font-size: 10px; }
+        .priority.high { color: #a54c4c; background: #fae9e8; }
+        .priority.medium { color: #98702c; background: #fff3dc; }
+        .priority.low { color: #397450; background: #e7f4eb; }
+        .deleteBtn { background: #fff2f1; border: 1px solid #f4dedb; color: #b45c54; border-radius: 6px; padding: 6px 9px; font-size: 10px; }
+        .progressPanel { padding: 23px; }
+        .progressNumber { color: #24583c; font-size: 38px; font-weight: 700; margin: 25px 0 16px; }
+        .progressTrack { height: 8px; border-radius: 20px; background: #edf2ee; overflow: hidden; margin-top: 9px; }
+        .progressFill { height: 100%; background: #42845e; border-radius: 20px; }
+        .progressFoot { display: flex; justify-content: space-between; color: #87948c; font-size: 10px; margin-top: 10px; }
+        .teamSummary { border-top: 1px solid #edf1ee; margin-top: 25px; padding-top: 18px; }
+        .teamSummary strong, .teamSummary span { display: block; font-size: 11px; }
+        .teamSummary span { color: #87948c; margin-top: 6px; }
+        .formPanel { padding-bottom: 22px; }
+        .taskForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: end; }
+        .memberForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 14px; align-items: end; }
+        label { display: flex; flex-direction: column; gap: 7px; color: #617268; font-size: 10px; font-weight: 600; }
+        input, .taskForm select, .memberForm select { width: 100%; border: 1px solid #dfe8e1; border-radius: 7px; padding: 11px 10px; outline: none; background: #fff; color: #344e3e; font-size: 11px; min-width: 0; }
+        input:focus, select:focus { border-color: #6eaa83; }
+        .primaryBtn { border: 0; background: #1d5a3d; color: white; border-radius: 7px; padding: 12px 17px; font-size: 11px; font-weight: bold; white-space: nowrap; }
+        .primaryBtn:hover { background: #16472f; }
+        .taskHeading { flex-wrap: wrap; }
+        .filters { display: flex; gap: 8px; }
+        .filters input { width: 190px; }
+        .empty { text-align: center; color: #96a39a; padding: 32px 15px; font-size: 12px; }
+        .memberGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+        .memberCard { border: 1px solid #e8eee9; border-radius: 10px; padding: 17px; }
+        .memberTop { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+        .avatar { width: 43px; height: 43px; display: grid; place-items: center; border-radius: 50%; color: white; font-size: 13px; font-weight: bold; }
+        .memberCard h3 { font-size: 14px; }
+        .memberCard p { margin: 5px 0; }
+        .memberEmail { color: #87948c; font-size: 10px; margin-top: 12px; }
+        .memberTasks { border-top: 1px solid #edf1ee; padding-top: 12px; margin-top: 14px; color: #397450; font-size: 10px; }
+        .muted { color: #87948c; }
+        .reportRow { margin-top: 20px; }
+        .reportLabel { display: flex; justify-content: space-between; font-size: 11px; color: #687a6e; }
+        .reportLabel strong { color: #315b45; }
+        .workloadList { display: flex; flex-direction: column; }
+        .workloadItem { padding: 13px 2px; border-top: 1px solid #edf1ee; display: flex; justify-content: space-between; font-size: 11px; color: #617268; }
+        .workloadItem strong { color: #315b45; }
+        .notice { background: #e6f4e9; color: #276344; border: 1px solid #cce6d3; padding: 11px 14px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; }
+        .errorBox { background: #fff0ef; color: #a3443c; border: 1px solid #f0d0cd; padding: 13px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; }
+        .loading { padding: 60px; text-align: center; color: #779080; font-size: 13px; }
+        @media (max-width: 950px) {
+          .sidebar { width: 205px; }
+          .mainArea { padding: 25px 20px; }
+          .statsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .taskForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .memberForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .memberGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
-        .brand { display: flex; align-items: center; gap: 12px; padding: 0 5px 38px; }
-        .brand-icon {
-          width: 42px; height: 42px; border-radius: 12px;
-          background: #d7eddf; color: #174d34;
-          display: grid; place-items: center;
-          font-size: 23px; font-weight: bold;
-        }
-        .brand h2 { font-size: 14px; margin: 0 0 4px; letter-spacing: 1px; }
-        .brand span { font-size: 9px; letter-spacing: 2px; color: #a9c5b4; }
-        .nav-label { font-size: 10px; letter-spacing: 1.5px; color: #8eae9b; padding-left: 12px; margin-bottom: 12px; }
-        .nav-item {
-          width: 100%; border: 0; background: transparent;
-          color: #c4d8cb; padding: 13px 14px; border-radius: 9px;
-          text-align: left; cursor: pointer; margin-bottom: 6px;
-          display: flex; align-items: center; gap: 13px; font-size: 13px;
-        }
-        .nav-item span { font-size: 18px; width: 20px; }
-        .nav-item.active, .nav-item:hover { background: #286044; color: white; }
-        .sidebar-bottom { margin-top: auto; border-top: 1px solid #35634c; padding-top: 20px; }
-        .profile { display: flex; align-items: center; gap: 10px; }
-        .avatar {
-          width: 36px; height: 36px; border-radius: 50%;
-          background: #d6eadd; color: #174d34;
-          display: grid; place-items: center; font-weight: bold; font-size: 12px;
-        }
-        .profile strong, .profile small { display: block; }
-        .profile strong { font-size: 11px; }
-        .profile small { font-size: 10px; color: #a9c5b4; margin-top: 4px; }
-        .main-content { flex: 1; min-width: 0; }
-        .topbar {
-          height: 72px; background: white; border-bottom: 1px solid #e8eee9;
-          display: flex; align-items: center; justify-content: space-between;
-          padding: 0 38px; font-size: 13px;
-        }
-        .breadcrumb { color: #9aa99f; margin-right: 9px; }
-        .top-user { color: #52675b; }
-        .top-user span { color: #299b61; margin-right: 7px; }
-        .content { max-width: 1450px; padding: 34px 38px; margin: auto; }
-        .welcome { display: flex; justify-content: space-between; align-items: center; margin-bottom: 27px; gap: 15px; }
-        .eyebrow { font-size: 10px; letter-spacing: 1.7px; color: #38865b; font-weight: bold; margin: 0 0 9px; }
-        .welcome h1, .page-heading h1 { font-size: 27px; margin: 0 0 8px; color: #183c2a; }
-        .welcome p:not(.eyebrow), .page-heading > p:last-child { font-size: 13px; color: #839188; margin: 0; }
-        .welcome-date { background: white; border: 1px solid #e7eee9; padding: 13px 18px; border-radius: 10px; }
-        .welcome-date span, .welcome-date strong { display: block; }
-        .welcome-date span { font-size: 9px; letter-spacing: 1.3px; color: #91a097; margin-bottom: 6px; }
-        .welcome-date strong { font-size: 12px; color: #315540; }
-        .page-heading { margin-bottom: 25px; }
-        .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 17px; margin-bottom: 24px; }
-        .stat-card { background: white; padding: 20px; border: 1px solid #e8eee9; border-radius: 12px; }
-        .stat-top { display: flex; justify-content: space-between; align-items: center; color: #77877d; font-size: 12px; }
-        .stat-top b { width: 30px; height: 30px; display: grid; place-items: center; background: #edf6ef; border-radius: 9px; color: #318154; font-size: 16px; }
-        .stat-card h2 { font-size: 29px; margin: 15px 0 5px; color: #193f2b; }
-        .stat-card small { color: #9aa69e; font-size: 10px; }
-        .panel { background: white; border: 1px solid #e7eee9; border-radius: 12px; padding: 24px; margin-bottom: 22px; }
-        .panel-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; gap: 10px; }
-        .panel-heading h2 { font-size: 17px; color: #1d422e; margin: 0 0 6px; }
-        .panel-heading p { font-size: 11px; color: #98a49c; margin: 0; }
-        .task-count { background: #edf6ef; color: #328052; border-radius: 20px; padding: 7px 12px; font-size: 9px; font-weight: bold; }
-        .text-btn { border: 0; background: none; color: #28764a; font-size: 11px; font-weight: bold; cursor: pointer; }
-        .task-form, .member-form {
-          display: grid; grid-template-columns: 2fr 1.2fr 1.1fr auto;
-          gap: 12px; align-items: end; background: #f8faf8;
-          padding: 17px; border-radius: 10px; margin-bottom: 5px;
-        }
-        .member-form { grid-template-columns: 1fr 1fr auto; }
-        .field label { display: block; font-size: 10px; font-weight: bold; color: #63776a; margin-bottom: 8px; }
-        .field input, .search-input, .filter-select {
-          width: 100%; min-width: 0; border: 1px solid #dfe8e1;
-          background: white; padding: 11px; border-radius: 7px;
-          outline: none; color: #304a39; font-size: 11px;
-        }
-        .field input:focus, .search-input:focus { border-color: #39915c; }
-        .add-btn {
-          border: 0; background: #1e6540; color: white;
-          border-radius: 7px; padding: 12px 17px;
-          font-size: 11px; font-weight: bold; cursor: pointer; white-space: nowrap;
-        }
-        .add-btn:hover { background: #154d30; }
-        .filters { display: flex; gap: 10px; margin-bottom: 18px; }
-        .search-input { max-width: 350px; }
-        .filter-select { max-width: 180px; }
-        .table-wrap { width: 100%; overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; min-width: 680px; text-align: left; }
-        th { font-size: 9px; letter-spacing: .8px; color: #91a097; padding: 13px 12px; background: #fafcfb; border-bottom: 1px solid #edf1ee; }
-        td { padding: 15px 12px; border-bottom: 1px solid #eff2f0; font-size: 11px; color: #697b70; }
-        .task-name { color: #294b36; font-weight: bold; }
-        .status { border: 0; border-radius: 20px; padding: 7px 9px; font-size: 10px; cursor: pointer; outline: none; }
-        .status.pending { color: #9b7429; background: #fff5dc; }
-        .status.in-progress { color: #3673a0; background: #e9f3fc; }
-        .status.completed { color: #277448; background: #e6f5e9; }
-        .delete-btn { border: 1px solid #f0dada; background: #fff5f5; color: #b84444; border-radius: 6px; padding: 7px 10px; font-size: 10px; cursor: pointer; white-space: nowrap; }
-        .delete-btn:hover { background: #ffe6e6; }
-        .empty { text-align: center; padding: 38px 10px; }
-        .empty-icon { font-size: 25px; color: #9bb5a2; margin-bottom: 10px; }
-        .empty strong { display: block; color: #45614e; font-size: 12px; }
-        .empty p { color: #a0aaa3; font-size: 10px; }
-        .rate { color: #267346; font-size: 23px; }
-        .progress-track { height: 9px; background: #edf2ee; border-radius: 20px; overflow: hidden; }
-        .progress-fill { height: 100%; background: #398b59; border-radius: 20px; transition: width .3s; }
-        .overview-labels { display: flex; justify-content: space-between; margin-top: 10px; color: #92a097; font-size: 10px; }
-        .member-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-        .member-card { display: flex; align-items: center; gap: 12px; border: 1px solid #edf1ee; border-radius: 10px; padding: 15px; min-width: 0; }
-        .member-avatar { flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #e5f2e8; color: #267346; font-weight: bold; }
-        .member-info { flex: 1; min-width: 0; }
-        .member-info strong, .member-info span, .member-info small { display: block; overflow-wrap: anywhere; }
-        .member-info strong { font-size: 12px; color: #294b36; }
-        .member-info span { font-size: 10px; color: #77877d; margin-top: 4px; }
-        .member-info small { font-size: 9px; color: #9aa69e; margin-top: 5px; }
-        .report-row { margin: 20px 0; }
-        .report-label { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 9px; font-size: 11px; }
-        .report-label strong { color: #315540; }
-        .report-label span { color: #89978e; }
-        footer { text-align: center; color: #a2ada5; font-size: 10px; padding: 5px 0 20px; }
-        @media(max-width: 1000px) {
-          .stats { grid-template-columns: repeat(2, 1fr); }
-          .task-form { grid-template-columns: 1fr 1fr; }
-        }
-        @media(max-width: 650px) {
-          .app { display: block; }
-          .sidebar { width: 100%; padding: 15px; }
-          .brand { padding-bottom: 15px; }
-          .nav-label, .sidebar-bottom { display: none; }
-          .nav-item { display: inline-flex; width: auto; padding: 9px; margin: 2px; font-size: 10px; }
-          .topbar { padding: 0 17px; height: 55px; }
-          .content { padding: 23px 14px; }
-          .welcome { align-items: flex-start; }
-          .welcome h1, .page-heading h1 { font-size: 21px; }
-          .welcome-date { display: none; }
-          .stats { gap: 9px; }
-          .stat-card { padding: 14px; }
-          .stat-card h2 { font-size: 24px; }
-          .panel { padding: 15px; }
-          .task-form, .member-form { grid-template-columns: 1fr; }
-          .add-btn { width: 100%; }
-          .member-grid { grid-template-columns: 1fr; }
-          .filters { flex-direction: column; }
-          .search-input, .filter-select { max-width: none; }
-          .report-label { flex-direction: column; }
+        @media (max-width: 650px) {
+          .appShell { display: block; }
+          .sidebar { width: 100%; padding: 14px; }
+          .brand { padding: 0 5px 15px; }
+          .navLabel, .sidebarBottom { display: none; }
+          .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
+          .brand { width: 100%; }
+          .navButton { width: auto; flex: 1; justify-content: center; padding: 10px 6px; font-size: 10px; gap: 5px; }
+          .navDot { display: none; }
+          .mainArea { padding: 22px 13px; }
+          .topbar { align-items: flex-start; }
+          h1 { font-size: 23px; }
+          .dashboardGrid { grid-template-columns: 1fr; }
+          .statsGrid { gap: 9px; }
+          .statCard { padding: 13px; }
+          .statValue { font-size: 22px; }
+          .taskForm, .memberForm { grid-template-columns: 1fr; }
+          .memberGrid { grid-template-columns: 1fr; }
+          .filters { width: 100%; }
+          .filters input { flex: 1; width: 100px; }
+          .welcome { padding: 19px; }
+          .welcome h2 { font-size: 19px; }
+          .welcomeMark { display: none; }
         }
       `}</style>
     </main>
