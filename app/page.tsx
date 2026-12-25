@@ -66,6 +66,8 @@ export default function Home() {
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
+  const [priorityFilter, setPriorityFilter] = useState("All");
+  const [assigneeFilter, setAssigneeFilter] = useState("All");
 
   async function loadData() {
     if (!supabase) {
@@ -105,6 +107,13 @@ export default function Home() {
   function showNotice(message: string) {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 3500);
+  }
+
+  function resetFilters() {
+    setSearch("");
+    setFilter("All");
+    setPriorityFilter("All");
+    setAssigneeFilter("All");
   }
 
   async function addTask(e: React.FormEvent) {
@@ -192,6 +201,10 @@ export default function Home() {
       current.map((task) =>
         task.id === editingTask.id ? (data as Task) : task
       )
+    );
+
+    setSelectedTask((current) =>
+      current?.id === editingTask.id ? (data as Task) : current
     );
 
     cancelEdit();
@@ -300,16 +313,33 @@ export default function Home() {
   const filteredTasks = useMemo(() => {
     return tasks.filter((task) => {
       const member = members.find((m) => m.id === task.assignee_id);
+      const searchText = search.trim().toLowerCase();
 
       const matchesSearch =
-        task.title.toLowerCase().includes(search.toLowerCase()) ||
-        (member?.name || "").toLowerCase().includes(search.toLowerCase());
+        task.title.toLowerCase().includes(searchText) ||
+        (task.description || "").toLowerCase().includes(searchText) ||
+        (member?.name || "").toLowerCase().includes(searchText);
 
-      const matchesFilter = filter === "All" || task.status === filter;
+      const matchesStatus =
+        filter === "All" || task.status === filter;
 
-      return matchesSearch && matchesFilter;
+      const matchesPriority =
+        priorityFilter === "All" || task.priority === priorityFilter;
+
+      const matchesAssignee =
+        assigneeFilter === "All" ||
+        (assigneeFilter === "Unassigned"
+          ? !task.assignee_id
+          : task.assignee_id === assigneeFilter);
+
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesPriority &&
+        matchesAssignee
+      );
     });
-  }, [tasks, members, search, filter]);
+  }, [tasks, members, search, filter, priorityFilter, assigneeFilter]);
 
   const completed = tasks.filter((t) => t.status === "Completed").length;
   const pending = tasks.filter((t) => t.status === "Pending").length;
@@ -335,7 +365,7 @@ export default function Home() {
 
   function TaskTable({ items }: { items: Task[] }) {
     if (items.length === 0) {
-      return <div className="empty">No tasks found. Add your first task above.</div>;
+      return <div className="empty">No tasks found. Try changing your search or filters.</div>;
     }
 
     return (
@@ -368,7 +398,6 @@ export default function Home() {
                 </td>
 
                 <td>{memberNameFor(task.assignee_id)}</td>
-
                 <td>{task.due_date || "—"}</td>
 
                 <td>
@@ -391,17 +420,10 @@ export default function Home() {
 
                 <td>
                   <div className="actionButtons">
-                    <button
-                      className="editBtn"
-                      onClick={() => startEdit(task)}
-                    >
+                    <button className="editBtn" onClick={() => startEdit(task)}>
                       Edit
                     </button>
-
-                    <button
-                      className="deleteBtn"
-                      onClick={() => deleteTask(task.id)}
-                    >
+                    <button className="deleteBtn" onClick={() => deleteTask(task.id)}>
                       Delete
                     </button>
                   </div>
@@ -431,7 +453,6 @@ export default function Home() {
           <span className="statLabel">{label}</span>
           <div className="statValue">{value}</div>
         </div>
-
         <div className="statIcon" style={{ background: color }}>
           {symbol}
         </div>
@@ -504,7 +525,6 @@ export default function Home() {
                     <h2>Good work starts with a clear plan.</h2>
                     <p>Track your team's progress and keep every task moving.</p>
                   </div>
-
                   <div className="welcomeMark">✓</div>
                 </div>
 
@@ -522,30 +542,24 @@ export default function Home() {
                         <h3>Recent Tasks</h3>
                         <p>Your latest team activities</p>
                       </div>
-
                       <button className="textBtn" onClick={() => setPage("All Tasks")}>
                         View all →
                       </button>
                     </div>
-
                     <TaskTable items={tasks.slice(0, 5)} />
                   </div>
 
                   <div className="panel progressPanel">
                     <h3>Completion Overview</h3>
                     <p>Overall task completion</p>
-
                     <div className="progressNumber">{completionRate}%</div>
-
                     <div className="progressTrack">
                       <div className="progressFill" style={{ width: completionRate + "%" }} />
                     </div>
-
                     <div className="progressFoot">
                       <span>{completed} completed</span>
                       <span>{tasks.length} total</span>
                     </div>
-
                     <div className="teamSummary">
                       <strong>Team Members</strong>
                       <span>{members.length} members registered</span>
@@ -627,21 +641,71 @@ export default function Home() {
                       <h3>All Tasks</h3>
                       <p>Manage and monitor your team's tasks.</p>
                     </div>
+                  </div>
 
-                    <div className="filters">
+                  <div className="filterPanel">
+                    <div className="filterSearch">
+                      <label htmlFor="taskSearch">Search Tasks</label>
                       <input
+                        id="taskSearch"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Search task or PIC..."
+                        placeholder="Search title, description or PIC..."
                       />
-
-                      <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-                        <option>All</option>
-                        {statuses.map((s) => (
-                          <option key={s}>{s}</option>
-                        ))}
-                      </select>
                     </div>
+
+                    <div className="filterControls">
+                      <label>
+                        Status
+                        <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+                          <option value="All">All Status</option>
+                          {statuses.map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label>
+                        Priority
+                        <select
+                          value={priorityFilter}
+                          onChange={(e) => setPriorityFilter(e.target.value)}
+                        >
+                          <option value="All">All Priorities</option>
+                          {priorities.map((p) => (
+                            <option key={p} value={p}>{p}</option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label>
+                        Assigned To
+                        <select
+                          value={assigneeFilter}
+                          onChange={(e) => setAssigneeFilter(e.target.value)}
+                        >
+                          <option value="All">All Members</option>
+                          <option value="Unassigned">Unassigned</option>
+                          {members.map((member) => (
+                            <option key={member.id} value={member.id}>
+                              {member.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <button
+                        type="button"
+                        className="resetBtn"
+                        onClick={resetFilters}
+                      >
+                        Reset Filters
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="resultCount">
+                    Showing {filteredTasks.length} of {tasks.length} tasks
                   </div>
 
                   <TaskTable items={filteredTasks} />
@@ -716,12 +780,10 @@ export default function Home() {
                               <div className="avatar" style={{ background: member.color || "#176b4d" }}>
                                 {initials(member.name)}
                               </div>
-
                               <button className="deleteBtn" onClick={() => deleteMember(member.id)}>
                                 Delete
                               </button>
                             </div>
-
                             <h3>{member.name}</h3>
                             <p>{member.role || "Team Member"}</p>
                             <div className="memberEmail">{member.email || "No email added"}</div>
@@ -759,7 +821,6 @@ export default function Home() {
                             <span>{status}</span>
                             <strong>{count}</strong>
                           </div>
-
                           <div className="progressTrack">
                             <div className="progressFill" style={{ width: percent + "%" }} />
                           </div>
@@ -771,11 +832,9 @@ export default function Home() {
                   <div className="panel progressPanel">
                     <h3>Completion Rate</h3>
                     <div className="progressNumber">{completionRate}%</div>
-
                     <div className="progressTrack">
                       <div className="progressFill" style={{ width: completionRate + "%" }} />
                     </div>
-
                     <p className="muted">{completed} out of {tasks.length} tasks completed.</p>
                   </div>
                 </div>
@@ -825,7 +884,6 @@ export default function Home() {
                 <h2 id="taskDetailsHeading">Task Details</h2>
                 <p>Full information about this task.</p>
               </div>
-
               <button
                 className="closeBtn"
                 type="button"
@@ -875,18 +933,12 @@ export default function Home() {
 
               <div className="detailItem fullWidth">
                 <span className="detailLabel">CREATED AT</span>
-                <strong>
-                  {new Date(selectedTask.created_at).toLocaleString()}
-                </strong>
+                <strong>{new Date(selectedTask.created_at).toLocaleString()}</strong>
               </div>
             </div>
 
             <div className="detailsFooter">
-              <button
-                className="primaryBtn"
-                type="button"
-                onClick={() => setSelectedTask(null)}
-              >
+              <button className="primaryBtn" type="button" onClick={() => setSelectedTask(null)}>
                 Close
               </button>
             </div>
@@ -910,7 +962,6 @@ export default function Home() {
                 <h2 id="editTaskHeading">Edit Task</h2>
                 <p>Update task details and save your changes.</p>
               </div>
-
               <button className="closeBtn" type="button" onClick={cancelEdit}>
                 ×
               </button>
@@ -983,12 +1034,7 @@ export default function Home() {
                 >
                   Cancel
                 </button>
-
-                <button
-                  className="primaryBtn"
-                  type="submit"
-                  disabled={savingEdit}
-                >
+                <button className="primaryBtn" type="submit" disabled={savingEdit}>
                   {savingEdit ? "Saving..." : "Save Changes"}
                 </button>
               </div>
@@ -1053,7 +1099,7 @@ export default function Home() {
         .taskTitleBtn { display: block; border: 0; background: transparent; padding: 0; color: #286044; font-size: 11px; font-weight: 700; text-align: left; cursor: pointer; }
         .taskTitleBtn:hover { color: #163e2a; text-decoration: underline; }
 
-        .statusSelect, .filters select { border: 1px solid #e1e9e3; border-radius: 6px; padding: 7px; background: #fff; color: #42614f; font-size: 10px; }
+        .statusSelect { border: 1px solid #e1e9e3; border-radius: 6px; padding: 7px; background: #fff; color: #42614f; font-size: 10px; }
         .priority { padding: 5px 8px; border-radius: 20px; font-size: 10px; display: inline-block; }
         .priority.high { color: #a54c4c; background: #fae9e8; }
         .priority.medium { color: #98702c; background: #fff3dc; }
@@ -1082,9 +1128,14 @@ export default function Home() {
         input:focus, select:focus, textarea:focus { border-color: #6eaa83; }
         .primaryBtn { border: 0; background: #1d5a3d; color: white; border-radius: 7px; padding: 12px 17px; font-size: 11px; font-weight: bold; white-space: nowrap; }
         .primaryBtn:hover { background: #16472f; }
-        .taskHeading { flex-wrap: wrap; }
-        .filters { display: flex; gap: 8px; }
-        .filters input { width: 190px; }
+
+        .filterPanel { background: #f8faf8; border: 1px solid #e8eee9; border-radius: 10px; padding: 15px; margin-bottom: 14px; }
+        .filterSearch { max-width: 100%; margin-bottom: 13px; }
+        .filterSearch label { margin-bottom: 7px; }
+        .filterControls { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)) auto; gap: 12px; align-items: end; }
+        .resetBtn { border: 1px solid #d6e5da; background: #eaf3ed; color: #286044; border-radius: 7px; padding: 11px 13px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+        .resetBtn:hover { background: #dceee2; }
+        .resultCount { color: #87948c; font-size: 10px; margin: 0 0 10px; }
 
         .empty { text-align: center; color: #96a39a; padding: 32px 15px; font-size: 12px; }
         .memberGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -1140,6 +1191,7 @@ export default function Home() {
           .taskForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .memberForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .memberGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .filterControls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
 
         @media (max-width: 650px) {
@@ -1160,8 +1212,7 @@ export default function Home() {
           .statValue { font-size: 22px; }
           .taskForm, .memberForm { grid-template-columns: 1fr; }
           .memberGrid { grid-template-columns: 1fr; }
-          .filters { width: 100%; }
-          .filters input { flex: 1; width: 100px; }
+          .filterControls { grid-template-columns: 1fr; }
           .welcome { padding: 19px; }
           .welcome h2 { font-size: 19px; }
           .welcomeMark { display: none; }
