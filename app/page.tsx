@@ -58,6 +58,8 @@ export default function Home() {
   const [editAssigneeId, setEditAssigneeId] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+
   const [memberName, setMemberName] = useState("");
   const [memberEmail, setMemberEmail] = useState("");
   const [memberRole, setMemberRole] = useState("");
@@ -212,6 +214,11 @@ export default function Home() {
     setTasks((current) =>
       current.map((task) => (task.id === id ? { ...task, status } : task))
     );
+
+    setSelectedTask((current) =>
+      current?.id === id ? { ...current, status } : current
+    );
+
     showNotice("Status task dikemas kini.");
   }
 
@@ -226,6 +233,7 @@ export default function Home() {
     }
 
     setTasks((current) => current.filter((task) => task.id !== id));
+    setSelectedTask((current) => current?.id === id ? null : current);
     showNotice("Task berjaya dipadam.");
   }
 
@@ -284,6 +292,7 @@ export default function Home() {
         task.assignee_id === id ? { ...task, assignee_id: null } : task
       )
     );
+
     setMembers((current) => current.filter((member) => member.id !== id));
     showNotice("Ahli team berjaya dipadam.");
   }
@@ -291,11 +300,13 @@ export default function Home() {
   const filteredTasks = useMemo(() => {
     return tasks.filter((task) => {
       const member = members.find((m) => m.id === task.assignee_id);
+
       const matchesSearch =
         task.title.toLowerCase().includes(search.toLowerCase()) ||
         (member?.name || "").toLowerCase().includes(search.toLowerCase());
 
       const matchesFilter = filter === "All" || task.status === filter;
+
       return matchesSearch && matchesFilter;
     });
   }, [tasks, members, search, filter]);
@@ -303,6 +314,7 @@ export default function Home() {
   const completed = tasks.filter((t) => t.status === "Completed").length;
   const pending = tasks.filter((t) => t.status === "Pending").length;
   const inProgress = tasks.filter((t) => t.status === "In Progress").length;
+
   const completionRate = tasks.length
     ? Math.round((completed / tasks.length) * 100)
     : 0;
@@ -339,20 +351,32 @@ export default function Home() {
               <th>Action</th>
             </tr>
           </thead>
+
           <tbody>
             {items.map((task) => (
               <tr key={task.id}>
                 <td>
-                  <strong>{task.title}</strong>
+                  <button
+                    type="button"
+                    className="taskTitleBtn"
+                    onClick={() => setSelectedTask(task)}
+                    title="View task details"
+                  >
+                    {task.title}
+                  </button>
                   {task.description && <small>{task.description}</small>}
                 </td>
+
                 <td>{memberNameFor(task.assignee_id)}</td>
+
                 <td>{task.due_date || "—"}</td>
+
                 <td>
                   <span className={"priority " + task.priority.toLowerCase()}>
                     {task.priority}
                   </span>
                 </td>
+
                 <td>
                   <select
                     className="statusSelect"
@@ -364,6 +388,7 @@ export default function Home() {
                     ))}
                   </select>
                 </td>
+
                 <td>
                   <div className="actionButtons">
                     <button
@@ -372,6 +397,7 @@ export default function Home() {
                     >
                       Edit
                     </button>
+
                     <button
                       className="deleteBtn"
                       onClick={() => deleteTask(task.id)}
@@ -405,6 +431,7 @@ export default function Home() {
           <span className="statLabel">{label}</span>
           <div className="statValue">{value}</div>
         </div>
+
         <div className="statIcon" style={{ background: color }}>
           {symbol}
         </div>
@@ -424,6 +451,7 @@ export default function Home() {
         </div>
 
         <div className="navLabel">WORKSPACE</div>
+
         {["Dashboard", "All Tasks", "Team Members", "Reports"].map((item) => (
           <button
             key={item}
@@ -455,6 +483,7 @@ export default function Home() {
             <div className="breadcrumb">Workspace / {page}</div>
             <h1>{page}</h1>
           </div>
+
           <button className="refreshBtn" onClick={loadData}>
             ↻ Refresh data
           </button>
@@ -475,6 +504,7 @@ export default function Home() {
                     <h2>Good work starts with a clear plan.</h2>
                     <p>Track your team's progress and keep every task moving.</p>
                   </div>
+
                   <div className="welcomeMark">✓</div>
                 </div>
 
@@ -492,24 +522,30 @@ export default function Home() {
                         <h3>Recent Tasks</h3>
                         <p>Your latest team activities</p>
                       </div>
+
                       <button className="textBtn" onClick={() => setPage("All Tasks")}>
                         View all →
                       </button>
                     </div>
+
                     <TaskTable items={tasks.slice(0, 5)} />
                   </div>
 
                   <div className="panel progressPanel">
                     <h3>Completion Overview</h3>
                     <p>Overall task completion</p>
+
                     <div className="progressNumber">{completionRate}%</div>
+
                     <div className="progressTrack">
                       <div className="progressFill" style={{ width: completionRate + "%" }} />
                     </div>
+
                     <div className="progressFoot">
                       <span>{completed} completed</span>
                       <span>{tasks.length} total</span>
                     </div>
+
                     <div className="teamSummary">
                       <strong>Team Members</strong>
                       <span>{members.length} members registered</span>
@@ -528,35 +564,60 @@ export default function Home() {
                       <p>Add a task and assign it to a team member.</p>
                     </div>
                   </div>
+
                   <form onSubmit={addTask} className="taskForm">
                     <label>
                       Task Title *
-                      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter task title" required />
+                      <input
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Enter task title"
+                        required
+                      />
                     </label>
+
                     <label>
                       Description
-                      <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add a short description" />
+                      <input
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Add a short description"
+                      />
                     </label>
+
                     <label>
                       Assigned To
                       <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
                         <option value="">Unassigned</option>
                         {members.map((member) => (
-                          <option key={member.id} value={member.id}>{member.name}</option>
+                          <option key={member.id} value={member.id}>
+                            {member.name}
+                          </option>
                         ))}
                       </select>
                     </label>
+
                     <label>
                       Due Date
-                      <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                      <input
+                        type="date"
+                        value={dueDate}
+                        onChange={(e) => setDueDate(e.target.value)}
+                      />
                     </label>
+
                     <label>
                       Priority
                       <select value={priority} onChange={(e) => setPriority(e.target.value)}>
-                        {priorities.map((p) => <option key={p}>{p}</option>)}
+                        {priorities.map((p) => (
+                          <option key={p}>{p}</option>
+                        ))}
                       </select>
                     </label>
-                    <button className="primaryBtn" type="submit">＋ Add Task</button>
+
+                    <button className="primaryBtn" type="submit">
+                      ＋ Add Task
+                    </button>
                   </form>
                 </div>
 
@@ -566,14 +627,23 @@ export default function Home() {
                       <h3>All Tasks</h3>
                       <p>Manage and monitor your team's tasks.</p>
                     </div>
+
                     <div className="filters">
-                      <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search task or PIC..." />
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search task or PIC..."
+                      />
+
                       <select value={filter} onChange={(e) => setFilter(e.target.value)}>
                         <option>All</option>
-                        {statuses.map((s) => <option key={s}>{s}</option>)}
+                        {statuses.map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
                       </select>
                     </div>
                   </div>
+
                   <TaskTable items={filteredTasks} />
                 </div>
               </>
@@ -588,20 +658,40 @@ export default function Home() {
                       <p>Register a new member in your workspace.</p>
                     </div>
                   </div>
+
                   <form onSubmit={addMember} className="memberForm">
                     <label>
                       Full Name *
-                      <input value={memberName} onChange={(e) => setMemberName(e.target.value)} placeholder="Enter member name" required />
+                      <input
+                        value={memberName}
+                        onChange={(e) => setMemberName(e.target.value)}
+                        placeholder="Enter member name"
+                        required
+                      />
                     </label>
+
                     <label>
                       Email
-                      <input type="email" value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} placeholder="name@company.com" />
+                      <input
+                        type="email"
+                        value={memberEmail}
+                        onChange={(e) => setMemberEmail(e.target.value)}
+                        placeholder="name@company.com"
+                      />
                     </label>
+
                     <label>
                       Role
-                      <input value={memberRole} onChange={(e) => setMemberRole(e.target.value)} placeholder="e.g. Operations Executive" />
+                      <input
+                        value={memberRole}
+                        onChange={(e) => setMemberRole(e.target.value)}
+                        placeholder="e.g. Operations Executive"
+                      />
                     </label>
-                    <button className="primaryBtn" type="submit">＋ Add Member</button>
+
+                    <button className="primaryBtn" type="submit">
+                      ＋ Add Member
+                    </button>
                   </form>
                 </div>
 
@@ -612,20 +702,26 @@ export default function Home() {
                       <p>{members.length} registered team members</p>
                     </div>
                   </div>
+
                   {members.length === 0 ? (
                     <div className="empty">No team members yet. Add your first member above.</div>
                   ) : (
                     <div className="memberGrid">
                       {members.map((member) => {
                         const assigned = tasks.filter((t) => t.assignee_id === member.id).length;
+
                         return (
                           <div className="memberCard" key={member.id}>
                             <div className="memberTop">
                               <div className="avatar" style={{ background: member.color || "#176b4d" }}>
                                 {initials(member.name)}
                               </div>
-                              <button className="deleteBtn" onClick={() => deleteMember(member.id)}>Delete</button>
+
+                              <button className="deleteBtn" onClick={() => deleteMember(member.id)}>
+                                Delete
+                              </button>
                             </div>
+
                             <h3>{member.name}</h3>
                             <p>{member.role || "Team Member"}</p>
                             <div className="memberEmail">{member.email || "No email added"}</div>
@@ -647,30 +743,43 @@ export default function Home() {
                   <StatCard label="In Progress" value={inProgress} color="#e4eff8" symbol="↗" />
                   <StatCard label="Pending" value={pending} color="#fff2d9" symbol="◷" />
                 </div>
+
                 <div className="dashboardGrid">
                   <div className="panel">
                     <h3>Task Status Breakdown</h3>
                     <p className="muted">Current distribution of all tasks</p>
+
                     {statuses.map((status) => {
                       const count = tasks.filter((t) => t.status === status).length;
                       const percent = tasks.length ? (count / tasks.length) * 100 : 0;
+
                       return (
                         <div className="reportRow" key={status}>
-                          <div className="reportLabel"><span>{status}</span><strong>{count}</strong></div>
-                          <div className="progressTrack"><div className="progressFill" style={{ width: percent + "%" }} /></div>
+                          <div className="reportLabel">
+                            <span>{status}</span>
+                            <strong>{count}</strong>
+                          </div>
+
+                          <div className="progressTrack">
+                            <div className="progressFill" style={{ width: percent + "%" }} />
+                          </div>
                         </div>
                       );
                     })}
                   </div>
+
                   <div className="panel progressPanel">
                     <h3>Completion Rate</h3>
                     <div className="progressNumber">{completionRate}%</div>
+
                     <div className="progressTrack">
                       <div className="progressFill" style={{ width: completionRate + "%" }} />
                     </div>
+
                     <p className="muted">{completed} out of {tasks.length} tasks completed.</p>
                   </div>
                 </div>
+
                 <div className="panel">
                   <div className="panelHeading">
                     <div>
@@ -678,6 +787,7 @@ export default function Home() {
                       <p>Tasks assigned to each team member</p>
                     </div>
                   </div>
+
                   {members.length === 0 ? (
                     <div className="empty">No team members registered.</div>
                   ) : (
@@ -685,7 +795,9 @@ export default function Home() {
                       {members.map((member) => (
                         <div className="workloadItem" key={member.id}>
                           <span>{member.name}</span>
-                          <strong>{tasks.filter((t) => t.assignee_id === member.id).length} tasks</strong>
+                          <strong>
+                            {tasks.filter((t) => t.assignee_id === member.id).length} tasks
+                          </strong>
                         </div>
                       ))}
                     </div>
@@ -697,6 +809,92 @@ export default function Home() {
         )}
       </section>
 
+      {/* TASK DETAILS MODAL */}
+      {selectedTask && (
+        <div className="modalBackdrop" onClick={() => setSelectedTask(null)}>
+          <div
+            className="detailsModal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="taskDetailsHeading"
+          >
+            <div className="modalHeader">
+              <div>
+                <span className="eyebrow">TASK INFORMATION</span>
+                <h2 id="taskDetailsHeading">Task Details</h2>
+                <p>Full information about this task.</p>
+              </div>
+
+              <button
+                className="closeBtn"
+                type="button"
+                onClick={() => setSelectedTask(null)}
+                aria-label="Close task details"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="detailsContent">
+              <div className="detailItem fullWidth">
+                <span className="detailLabel">TASK TITLE</span>
+                <strong className="detailTitle">{selectedTask.title}</strong>
+              </div>
+
+              <div className="detailItem fullWidth">
+                <span className="detailLabel">DESCRIPTION</span>
+                <p className="detailDescription">
+                  {selectedTask.description || "No description provided."}
+                </p>
+              </div>
+
+              <div className="detailItem">
+                <span className="detailLabel">ASSIGNED TO</span>
+                <strong>{memberNameFor(selectedTask.assignee_id)}</strong>
+              </div>
+
+              <div className="detailItem">
+                <span className="detailLabel">PRIORITY</span>
+                <span className={"priority " + selectedTask.priority.toLowerCase()}>
+                  {selectedTask.priority}
+                </span>
+              </div>
+
+              <div className="detailItem">
+                <span className="detailLabel">DUE DATE</span>
+                <strong>{selectedTask.due_date || "No due date set"}</strong>
+              </div>
+
+              <div className="detailItem">
+                <span className="detailLabel">STATUS</span>
+                <span className={"statusBadge " + selectedTask.status.toLowerCase().replace(" ", "-")}>
+                  {selectedTask.status}
+                </span>
+              </div>
+
+              <div className="detailItem fullWidth">
+                <span className="detailLabel">CREATED AT</span>
+                <strong>
+                  {new Date(selectedTask.created_at).toLocaleString()}
+                </strong>
+              </div>
+            </div>
+
+            <div className="detailsFooter">
+              <button
+                className="primaryBtn"
+                type="button"
+                onClick={() => setSelectedTask(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT TASK MODAL */}
       {editingTask && (
         <div className="modalBackdrop" onClick={cancelEdit}>
           <div
@@ -712,7 +910,10 @@ export default function Home() {
                 <h2 id="editTaskHeading">Edit Task</h2>
                 <p>Update task details and save your changes.</p>
               </div>
-              <button className="closeBtn" type="button" onClick={cancelEdit}>×</button>
+
+              <button className="closeBtn" type="button" onClick={cancelEdit}>
+                ×
+              </button>
             </div>
 
             <form onSubmit={saveEdit} className="editForm">
@@ -782,6 +983,7 @@ export default function Home() {
                 >
                   Cancel
                 </button>
+
                 <button
                   className="primaryBtn"
                   type="submit"
@@ -801,6 +1003,7 @@ export default function Home() {
         button, input, select, textarea { font: inherit; }
         button { cursor: pointer; }
         button:disabled { opacity: .6; cursor: not-allowed; }
+
         .appShell { min-height: 100vh; display: flex; }
         .sidebar { width: 245px; background: #123d2e; color: white; padding: 28px 18px; display: flex; flex-direction: column; flex-shrink: 0; }
         .brand { display: flex; align-items: center; gap: 12px; padding: 0 10px 38px; }
@@ -814,6 +1017,7 @@ export default function Home() {
         .navDot { width: 20px; text-align: center; font-size: 17px; }
         .sidebarBottom { margin-top: auto; border-top: 1px solid #315d49; padding: 20px 8px 0; color: #b5cfc1; font-size: 11px; display: flex; gap: 9px; align-items: center; }
         .onlineDot { width: 7px; height: 7px; border-radius: 50%; background: #76d6a0; }
+
         .mainArea { flex: 1; min-width: 0; padding: 32px 38px 55px; max-width: 1600px; margin: 0 auto; }
         .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 27px; }
         .breadcrumb { color: #8b9991; font-size: 11px; margin-bottom: 7px; }
@@ -822,34 +1026,44 @@ export default function Home() {
         h3 { font-size: 15px; margin: 0; color: #244434; }
         p { color: #829087; font-size: 12px; margin: 7px 0 0; }
         .refreshBtn { background: white; border: 1px solid #dce5df; color: #315b45; padding: 10px 14px; border-radius: 8px; font-size: 11px; }
+
         .welcome { background: linear-gradient(110deg, #e5f1e9, #f2f7f3); border: 1px solid #dcebe0; border-radius: 13px; padding: 25px 29px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
         .eyebrow { color: #5b896e; letter-spacing: 1.5px; font-size: 9px; font-weight: bold; }
         .welcome p { color: #6d8074; }
         .welcomeMark { width: 54px; height: 54px; border-radius: 50%; background: #d1e6d8; color: #276344; display: grid; place-items: center; font-size: 27px; }
+
         .statsGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; margin-bottom: 20px; }
         .statCard { background: white; border: 1px solid #e8eee9; border-radius: 11px; padding: 19px; display: flex; justify-content: space-between; align-items: center; }
         .statLabel { color: #829087; font-size: 11px; }
         .statValue { font-size: 26px; font-weight: 700; color: #244434; margin-top: 8px; }
         .statIcon { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: #315b45; font-size: 19px; }
+
         .dashboardGrid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(230px, 1fr); gap: 17px; margin-bottom: 18px; }
         .panel { background: white; border: 1px solid #e8eee9; border-radius: 11px; padding: 21px; margin-bottom: 18px; min-width: 0; }
         .panelHeading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 18px; }
         .textBtn { border: 0; background: none; color: #347451; font-size: 11px; font-weight: bold; }
+
         .tableWrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; text-align: left; min-width: 750px; }
         th { color: #87948c; font-size: 10px; font-weight: 600; padding: 12px 10px; background: #f8faf8; }
         td { border-top: 1px solid #edf1ee; padding: 13px 10px; font-size: 11px; color: #586b60; }
         td strong { color: #294637; font-size: 11px; display: block; }
         td small { display: block; color: #99a49d; margin-top: 4px; max-width: 190px; }
+
+        .taskTitleBtn { display: block; border: 0; background: transparent; padding: 0; color: #286044; font-size: 11px; font-weight: 700; text-align: left; cursor: pointer; }
+        .taskTitleBtn:hover { color: #163e2a; text-decoration: underline; }
+
         .statusSelect, .filters select { border: 1px solid #e1e9e3; border-radius: 6px; padding: 7px; background: #fff; color: #42614f; font-size: 10px; }
-        .priority { padding: 5px 8px; border-radius: 20px; font-size: 10px; }
+        .priority { padding: 5px 8px; border-radius: 20px; font-size: 10px; display: inline-block; }
         .priority.high { color: #a54c4c; background: #fae9e8; }
         .priority.medium { color: #98702c; background: #fff3dc; }
         .priority.low { color: #397450; background: #e7f4eb; }
+
         .actionButtons { display: flex; gap: 6px; align-items: center; }
         .editBtn { background: #eaf3ed; border: 1px solid #d6e8dc; color: #286044; border-radius: 6px; padding: 6px 9px; font-size: 10px; }
         .editBtn:hover { background: #dceee2; }
         .deleteBtn { background: #fff2f1; border: 1px solid #f4dedb; color: #b45c54; border-radius: 6px; padding: 6px 9px; font-size: 10px; }
+
         .progressPanel { padding: 23px; }
         .progressNumber { color: #24583c; font-size: 38px; font-weight: 700; margin: 25px 0 16px; }
         .progressTrack { height: 8px; border-radius: 20px; background: #edf2ee; overflow: hidden; margin-top: 9px; }
@@ -858,6 +1072,7 @@ export default function Home() {
         .teamSummary { border-top: 1px solid #edf1ee; margin-top: 25px; padding-top: 18px; }
         .teamSummary strong, .teamSummary span { display: block; font-size: 11px; }
         .teamSummary span { color: #87948c; margin-top: 6px; }
+
         .formPanel { padding-bottom: 22px; }
         .taskForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: end; }
         .memberForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 14px; align-items: end; }
@@ -870,6 +1085,7 @@ export default function Home() {
         .taskHeading { flex-wrap: wrap; }
         .filters { display: flex; gap: 8px; }
         .filters input { width: 190px; }
+
         .empty { text-align: center; color: #96a39a; padding: 32px 15px; font-size: 12px; }
         .memberGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
         .memberCard { border: 1px solid #e8eee9; border-radius: 10px; padding: 17px; }
@@ -879,6 +1095,7 @@ export default function Home() {
         .memberCard p { margin: 5px 0; }
         .memberEmail { color: #87948c; font-size: 10px; margin-top: 12px; }
         .memberTasks { border-top: 1px solid #edf1ee; padding-top: 12px; margin-top: 14px; color: #397450; font-size: 10px; }
+
         .muted { color: #87948c; }
         .reportRow { margin-top: 20px; }
         .reportLabel { display: flex; justify-content: space-between; font-size: 11px; color: #687a6e; }
@@ -886,16 +1103,31 @@ export default function Home() {
         .workloadList { display: flex; flex-direction: column; }
         .workloadItem { padding: 13px 2px; border-top: 1px solid #edf1ee; display: flex; justify-content: space-between; font-size: 11px; color: #617268; }
         .workloadItem strong { color: #315b45; }
+
         .notice { background: #e6f4e9; color: #276344; border: 1px solid #cce6d3; padding: 11px 14px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; }
         .errorBox { background: #fff0ef; color: #a3443c; border: 1px solid #f0d0cd; padding: 13px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; }
         .loading { padding: 60px; text-align: center; color: #779080; font-size: 13px; }
 
         .modalBackdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(12, 35, 24, .58); display: flex; align-items: center; justify-content: center; padding: 18px; overflow-y: auto; }
-        .editModal { width: 100%; max-width: 560px; background: #fff; border-radius: 15px; padding: 25px; box-shadow: 0 20px 70px rgba(0,0,0,.2); margin: auto; }
+        .editModal, .detailsModal { width: 100%; max-width: 560px; background: #fff; border-radius: 15px; padding: 25px; box-shadow: 0 20px 70px rgba(0,0,0,.2); margin: auto; }
         .modalHeader { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; margin-bottom: 22px; }
         .modalHeader h2 { color: #193d2e; margin: 8px 0 0; font-size: 23px; }
         .modalHeader p { margin-top: 6px; }
         .closeBtn { border: 0; background: #f0f4f1; color: #456452; border-radius: 8px; width: 32px; height: 32px; font-size: 22px; line-height: 1; }
+
+        .detailsContent { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .detailItem { background: #f8faf8; border: 1px solid #edf1ee; border-radius: 9px; padding: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; min-width: 0; }
+        .detailItem.fullWidth { grid-column: 1 / -1; }
+        .detailLabel { color: #829087; font-size: 9px; letter-spacing: 1px; font-weight: 700; }
+        .detailItem strong { color: #294637; font-size: 12px; overflow-wrap: anywhere; }
+        .detailTitle { font-size: 16px !important; }
+        .detailDescription { color: #586b60; font-size: 12px; line-height: 1.6; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .statusBadge { display: inline-block; padding: 6px 10px; border-radius: 20px; background: #e7f4eb; color: #397450; font-size: 10px; font-weight: 700; }
+        .statusBadge.in-progress { background: #e4eff8; color: #356b93; }
+        .statusBadge.completed { background: #e7f4eb; color: #397450; }
+        .statusBadge.pending { background: #fff3dc; color: #98702c; }
+        .detailsFooter { display: flex; justify-content: flex-end; border-top: 1px solid #edf1ee; margin-top: 20px; padding-top: 16px; }
+
         .editForm { display: flex; flex-direction: column; gap: 15px; }
         .editFormGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
         .modalActions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 8px; border-top: 1px solid #edf1ee; margin-top: 5px; }
@@ -909,6 +1141,7 @@ export default function Home() {
           .memberForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .memberGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
+
         @media (max-width: 650px) {
           .appShell { display: block; }
           .sidebar { width: 100%; padding: 14px; }
@@ -932,8 +1165,10 @@ export default function Home() {
           .welcome { padding: 19px; }
           .welcome h2 { font-size: 19px; }
           .welcomeMark { display: none; }
-          .editModal { padding: 19px; }
+          .editModal, .detailsModal { padding: 19px; }
           .editFormGrid { grid-template-columns: 1fr; }
+          .detailsContent { grid-template-columns: 1fr; }
+          .detailItem.fullWidth { grid-column: auto; }
         }
       `}</style>
     </main>
