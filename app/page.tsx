@@ -50,6 +50,14 @@ export default function Home() {
   const [dueDate, setDueDate] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
 
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editPriority, setEditPriority] = useState("Medium");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editAssigneeId, setEditAssigneeId] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const [memberName, setMemberName] = useState("");
   const [memberEmail, setMemberEmail] = useState("");
   const [memberRole, setMemberRole] = useState("");
@@ -128,6 +136,66 @@ export default function Home() {
     showNotice("Task berjaya ditambah!");
   }
 
+  function startEdit(task: Task) {
+    setEditingTask(task);
+    setEditTitle(task.title);
+    setEditDescription(task.description || "");
+    setEditPriority(task.priority);
+    setEditDueDate(task.due_date || "");
+    setEditAssigneeId(task.assignee_id || "");
+  }
+
+  function cancelEdit() {
+    setEditingTask(null);
+    setEditTitle("");
+    setEditDescription("");
+    setEditPriority("Medium");
+    setEditDueDate("");
+    setEditAssigneeId("");
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+
+    if (!supabase || !editingTask || !editTitle.trim()) {
+      showNotice("Sila masukkan tajuk task.");
+      return;
+    }
+
+    setSavingEdit(true);
+
+    const updates = {
+      title: editTitle.trim(),
+      description: editDescription.trim() || null,
+      priority: editPriority,
+      due_date: editDueDate || null,
+      assignee_id: editAssigneeId || null,
+    };
+
+    const { data, error } = await supabase
+      .from("tasks")
+      .update(updates)
+      .eq("id", editingTask.id)
+      .select()
+      .single();
+
+    setSavingEdit(false);
+
+    if (error) {
+      showNotice("Gagal edit task: " + error.message);
+      return;
+    }
+
+    setTasks((current) =>
+      current.map((task) =>
+        task.id === editingTask.id ? (data as Task) : task
+      )
+    );
+
+    cancelEdit();
+    showNotice("Task berjaya dikemas kini!");
+  }
+
   async function updateTaskStatus(id: string, status: string) {
     if (!supabase) return;
 
@@ -194,8 +262,6 @@ export default function Home() {
   async function deleteMember(id: string) {
     if (!supabase || !confirm("Betul nak delete ahli team ini?")) return;
 
-    // Kosongkan tugasan ahli ini dahulu supaya tugasan tidak terikat
-    // kepada ahli yang sudah dipadam.
     const { error: taskError } = await supabase
       .from("tasks")
       .update({ assignee_id: null })
@@ -299,9 +365,20 @@ export default function Home() {
                   </select>
                 </td>
                 <td>
-                  <button className="deleteBtn" onClick={() => deleteTask(task.id)}>
-                    Delete
-                  </button>
+                  <div className="actionButtons">
+                    <button
+                      className="editBtn"
+                      onClick={() => startEdit(task)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="deleteBtn"
+                      onClick={() => deleteTask(task.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -353,7 +430,15 @@ export default function Home() {
             className={"navButton " + (page === item ? "active" : "")}
             onClick={() => setPage(item)}
           >
-            <span className="navDot">{item === "Dashboard" ? "▦" : item === "All Tasks" ? "☷" : item === "Team Members" ? "♧" : "▤"}</span>
+            <span className="navDot">
+              {item === "Dashboard"
+                ? "▦"
+                : item === "All Tasks"
+                ? "☷"
+                : item === "Team Members"
+                ? "♧"
+                : "▤"}
+            </span>
             {item}
           </button>
         ))}
@@ -370,7 +455,9 @@ export default function Home() {
             <div className="breadcrumb">Workspace / {page}</div>
             <h1>{page}</h1>
           </div>
-          <button className="refreshBtn" onClick={loadData}>↻ Refresh data</button>
+          <button className="refreshBtn" onClick={loadData}>
+            ↻ Refresh data
+          </button>
         </header>
 
         {notice && <div className="notice">{notice}</div>}
@@ -405,7 +492,9 @@ export default function Home() {
                         <h3>Recent Tasks</h3>
                         <p>Your latest team activities</p>
                       </div>
-                      <button className="textBtn" onClick={() => setPage("All Tasks")}>View all →</button>
+                      <button className="textBtn" onClick={() => setPage("All Tasks")}>
+                        View all →
+                      </button>
                     </div>
                     <TaskTable items={tasks.slice(0, 5)} />
                   </div>
@@ -608,11 +697,110 @@ export default function Home() {
         )}
       </section>
 
+      {editingTask && (
+        <div className="modalBackdrop" onClick={cancelEdit}>
+          <div
+            className="editModal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="editTaskHeading"
+          >
+            <div className="modalHeader">
+              <div>
+                <span className="eyebrow">TASK MANAGEMENT</span>
+                <h2 id="editTaskHeading">Edit Task</h2>
+                <p>Update task details and save your changes.</p>
+              </div>
+              <button className="closeBtn" type="button" onClick={cancelEdit}>×</button>
+            </div>
+
+            <form onSubmit={saveEdit} className="editForm">
+              <label>
+                Task Title *
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </label>
+
+              <label>
+                Description
+                <textarea
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  placeholder="Add a short description"
+                  rows={3}
+                />
+              </label>
+
+              <label>
+                Assigned To
+                <select
+                  value={editAssigneeId}
+                  onChange={(e) => setEditAssigneeId(e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {members.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="editFormGrid">
+                <label>
+                  Due Date
+                  <input
+                    type="date"
+                    value={editDueDate}
+                    onChange={(e) => setEditDueDate(e.target.value)}
+                  />
+                </label>
+
+                <label>
+                  Priority
+                  <select
+                    value={editPriority}
+                    onChange={(e) => setEditPriority(e.target.value)}
+                  >
+                    {priorities.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="modalActions">
+                <button
+                  className="cancelBtn"
+                  type="button"
+                  onClick={cancelEdit}
+                  disabled={savingEdit}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="primaryBtn"
+                  type="submit"
+                  disabled={savingEdit}
+                >
+                  {savingEdit ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <style jsx global>{`
         * { box-sizing: border-box; }
         body { margin: 0; background: #f5f7f5; color: #20342b; font-family: Arial, Helvetica, sans-serif; }
-        button, input, select { font: inherit; }
+        button, input, select, textarea { font: inherit; }
         button { cursor: pointer; }
+        button:disabled { opacity: .6; cursor: not-allowed; }
         .appShell { min-height: 100vh; display: flex; }
         .sidebar { width: 245px; background: #123d2e; color: white; padding: 28px 18px; display: flex; flex-direction: column; flex-shrink: 0; }
         .brand { display: flex; align-items: center; gap: 12px; padding: 0 10px 38px; }
@@ -648,7 +836,7 @@ export default function Home() {
         .panelHeading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 18px; }
         .textBtn { border: 0; background: none; color: #347451; font-size: 11px; font-weight: bold; }
         .tableWrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; text-align: left; min-width: 690px; }
+        table { width: 100%; border-collapse: collapse; text-align: left; min-width: 750px; }
         th { color: #87948c; font-size: 10px; font-weight: 600; padding: 12px 10px; background: #f8faf8; }
         td { border-top: 1px solid #edf1ee; padding: 13px 10px; font-size: 11px; color: #586b60; }
         td strong { color: #294637; font-size: 11px; display: block; }
@@ -658,6 +846,9 @@ export default function Home() {
         .priority.high { color: #a54c4c; background: #fae9e8; }
         .priority.medium { color: #98702c; background: #fff3dc; }
         .priority.low { color: #397450; background: #e7f4eb; }
+        .actionButtons { display: flex; gap: 6px; align-items: center; }
+        .editBtn { background: #eaf3ed; border: 1px solid #d6e8dc; color: #286044; border-radius: 6px; padding: 6px 9px; font-size: 10px; }
+        .editBtn:hover { background: #dceee2; }
         .deleteBtn { background: #fff2f1; border: 1px solid #f4dedb; color: #b45c54; border-radius: 6px; padding: 6px 9px; font-size: 10px; }
         .progressPanel { padding: 23px; }
         .progressNumber { color: #24583c; font-size: 38px; font-weight: 700; margin: 25px 0 16px; }
@@ -671,8 +862,9 @@ export default function Home() {
         .taskForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: end; }
         .memberForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 14px; align-items: end; }
         label { display: flex; flex-direction: column; gap: 7px; color: #617268; font-size: 10px; font-weight: 600; }
-        input, .taskForm select, .memberForm select { width: 100%; border: 1px solid #dfe8e1; border-radius: 7px; padding: 11px 10px; outline: none; background: #fff; color: #344e3e; font-size: 11px; min-width: 0; }
-        input:focus, select:focus { border-color: #6eaa83; }
+        input, select, textarea { width: 100%; border: 1px solid #dfe8e1; border-radius: 7px; padding: 11px 10px; outline: none; background: #fff; color: #344e3e; font-size: 11px; min-width: 0; }
+        textarea { resize: vertical; font-family: inherit; }
+        input:focus, select:focus, textarea:focus { border-color: #6eaa83; }
         .primaryBtn { border: 0; background: #1d5a3d; color: white; border-radius: 7px; padding: 12px 17px; font-size: 11px; font-weight: bold; white-space: nowrap; }
         .primaryBtn:hover { background: #16472f; }
         .taskHeading { flex-wrap: wrap; }
@@ -697,6 +889,18 @@ export default function Home() {
         .notice { background: #e6f4e9; color: #276344; border: 1px solid #cce6d3; padding: 11px 14px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; }
         .errorBox { background: #fff0ef; color: #a3443c; border: 1px solid #f0d0cd; padding: 13px; border-radius: 8px; margin-bottom: 15px; font-size: 12px; }
         .loading { padding: 60px; text-align: center; color: #779080; font-size: 13px; }
+
+        .modalBackdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(12, 35, 24, .58); display: flex; align-items: center; justify-content: center; padding: 18px; overflow-y: auto; }
+        .editModal { width: 100%; max-width: 560px; background: #fff; border-radius: 15px; padding: 25px; box-shadow: 0 20px 70px rgba(0,0,0,.2); margin: auto; }
+        .modalHeader { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; margin-bottom: 22px; }
+        .modalHeader h2 { color: #193d2e; margin: 8px 0 0; font-size: 23px; }
+        .modalHeader p { margin-top: 6px; }
+        .closeBtn { border: 0; background: #f0f4f1; color: #456452; border-radius: 8px; width: 32px; height: 32px; font-size: 22px; line-height: 1; }
+        .editForm { display: flex; flex-direction: column; gap: 15px; }
+        .editFormGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        .modalActions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 8px; border-top: 1px solid #edf1ee; margin-top: 5px; }
+        .cancelBtn { border: 1px solid #dfe8e1; background: white; color: #53685b; border-radius: 7px; padding: 11px 16px; font-size: 11px; }
+
         @media (max-width: 950px) {
           .sidebar { width: 205px; }
           .mainArea { padding: 25px 20px; }
@@ -728,6 +932,8 @@ export default function Home() {
           .welcome { padding: 19px; }
           .welcome h2 { font-size: 19px; }
           .welcomeMark { display: none; }
+          .editModal { padding: 19px; }
+          .editFormGrid { grid-template-columns: 1fr; }
         }
       `}</style>
     </main>
