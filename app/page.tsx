@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -67,7 +66,10 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [priorityFilter, setPriorityFilter] = useState("All");
-  const [assigneeFilter, setAssigneeFilter] = useState("All");
+
+  // Multi-select Assigned To filter
+  const [assigneeFilter, setAssigneeFilter] = useState<string[]>([]);
+  const [assigneeMenuOpen, setAssigneeMenuOpen] = useState(false);
 
   async function loadData() {
     if (!supabase) {
@@ -113,7 +115,8 @@ export default function Home() {
     setSearch("");
     setFilter("All");
     setPriorityFilter("All");
-    setAssigneeFilter("All");
+    setAssigneeFilter([]);
+    setAssigneeMenuOpen(false);
   }
 
   async function addTask(e: React.FormEvent) {
@@ -327,10 +330,9 @@ export default function Home() {
         priorityFilter === "All" || task.priority === priorityFilter;
 
       const matchesAssignee =
-        assigneeFilter === "All" ||
-        (assigneeFilter === "Unassigned"
-          ? !task.assignee_id
-          : task.assignee_id === assigneeFilter);
+        assigneeFilter.length === 0 ||
+        (assigneeFilter.includes("Unassigned") && !task.assignee_id) ||
+        (task.assignee_id !== null && assigneeFilter.includes(task.assignee_id));
 
       return (
         matchesSearch &&
@@ -678,21 +680,78 @@ export default function Home() {
                         </select>
                       </label>
 
-                      <label>
-                        Assigned To
-                        <select
-                          value={assigneeFilter}
-                          onChange={(e) => setAssigneeFilter(e.target.value)}
+                      <div className="assigneeFilter">
+                        <span className="filterFieldLabel">Assigned To</span>
+
+                        <button
+                          type="button"
+                          className="assigneeDropdownBtn"
+                          onClick={() => setAssigneeMenuOpen((open) => !open)}
+                          aria-expanded={assigneeMenuOpen}
                         >
-                          <option value="All">All Members</option>
-                          <option value="Unassigned">Unassigned</option>
-                          {members.map((member) => (
-                            <option key={member.id} value={member.id}>
-                              {member.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          <span>
+                            {assigneeFilter.length === 0
+                              ? "All Members"
+                              : assigneeFilter.length === 1
+                              ? assigneeFilter[0] === "Unassigned"
+                                ? "Unassigned"
+                                : members.find((member) => member.id === assigneeFilter[0])?.name || "1 selected"
+                              : `${assigneeFilter.length} selected`}
+                          </span>
+                          <span className="dropdownChevron">⌄</span>
+                        </button>
+
+                        {assigneeMenuOpen && (
+                          <div className="assigneeDropdownMenu">
+                            <label className="assigneeOption">
+                              <input
+                                type="checkbox"
+                                checked={assigneeFilter.includes("Unassigned")}
+                                onChange={(e) =>
+                                  setAssigneeFilter((current) =>
+                                    e.target.checked
+                                      ? [...current, "Unassigned"]
+                                      : current.filter((value) => value !== "Unassigned")
+                                  )
+                                }
+                              />
+                              <span>Unassigned</span>
+                            </label>
+
+                            {members.map((member) => (
+                              <label className="assigneeOption" key={member.id}>
+                                <input
+                                  type="checkbox"
+                                  checked={assigneeFilter.includes(member.id)}
+                                  onChange={(e) =>
+                                    setAssigneeFilter((current) =>
+                                      e.target.checked
+                                        ? [...current, member.id]
+                                        : current.filter((value) => value !== member.id)
+                                    )
+                                  }
+                                />
+                                <span>{member.name}</span>
+                              </label>
+                            ))}
+
+                            <div className="assigneeMenuFooter">
+                              <button
+                                type="button"
+                                onClick={() => setAssigneeFilter([])}
+                              >
+                                Clear selection
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAssigneeMenuOpen(false)}
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
 
                       <button
                         type="button"
@@ -1133,6 +1192,20 @@ export default function Home() {
         .filterSearch { max-width: 100%; margin-bottom: 13px; }
         .filterSearch label { margin-bottom: 7px; }
         .filterControls { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)) auto; gap: 12px; align-items: end; }
+
+        /* Multi-select Assigned To dropdown */
+        .assigneeFilter { position: relative; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+        .filterFieldLabel { color: #617268; font-size: 10px; font-weight: 600; }
+        .assigneeDropdownBtn { width: 100%; border: 1px solid #dfe8e1; border-radius: 7px; padding: 11px 10px; background: #fff; color: #344e3e; font-size: 11px; display: flex; align-items: center; justify-content: space-between; text-align: left; min-height: 37px; }
+        .assigneeDropdownBtn:hover { border-color: #6eaa83; }
+        .dropdownChevron { color: #718277; font-size: 15px; margin-left: 8px; }
+        .assigneeDropdownMenu { position: absolute; z-index: 50; top: calc(100% + 5px); left: 0; right: 0; max-height: 260px; overflow-y: auto; background: #fff; border: 1px solid #dfe8e1; border-radius: 8px; box-shadow: 0 8px 24px rgba(25, 61, 46, .12); padding: 6px; }
+        .assigneeOption { display: flex; flex-direction: row; align-items: center; gap: 9px; padding: 9px 8px; border-radius: 5px; color: #344e3e; font-size: 11px; font-weight: 400; cursor: pointer; }
+        .assigneeOption:hover { background: #f2f7f3; }
+        .assigneeOption input { width: 14px; height: 14px; margin: 0; accent-color: #1d5a3d; }
+        .assigneeMenuFooter { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid #edf1ee; margin-top: 5px; padding: 8px 5px 3px; }
+        .assigneeMenuFooter button { border: 0; background: transparent; color: #286044; font-size: 10px; font-weight: 700; padding: 5px; }
+
         .resetBtn { border: 1px solid #d6e5da; background: #eaf3ed; color: #286044; border-radius: 7px; padding: 11px 13px; font-size: 10px; font-weight: 700; white-space: nowrap; }
         .resetBtn:hover { background: #dceee2; }
         .resultCount { color: #87948c; font-size: 10px; margin: 0 0 10px; }
