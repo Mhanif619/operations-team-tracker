@@ -11,6 +11,7 @@ type Task = {
   priority: string;
   due_date: string | null;
   assignee_id: string | null;
+  assignee_ids: string[];
   attachment_path: string | null;
   created_at: string;
 };
@@ -47,14 +48,14 @@ export default function Home() {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("Medium");
   const [dueDate, setDueDate] = useState("");
-  const [assigneeId, setAssigneeId] = useState("");
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editPriority, setEditPriority] = useState("Medium");
   const [editDueDate, setEditDueDate] = useState("");
-  const [editAssigneeId, setEditAssigneeId] = useState("");
+  const [editAssigneeIds, setEditAssigneeIds] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
@@ -83,19 +84,28 @@ export default function Home() {
     setLoading(true);
     setError("");
 
-    const [taskResult, memberResult] = await Promise.all([
+    const [taskResult, memberResult, assignmentResult] = await Promise.all([
       supabase.from("tasks").select("*").order("created_at", { ascending: false }),
       supabase.from("members").select("*").order("created_at", { ascending: false }),
+      supabase.from("task_assignees").select("task_id, member_id"),
     ]);
 
-    if (taskResult.error || memberResult.error) {
+    if (taskResult.error || memberResult.error || assignmentResult.error) {
       setError(
         taskResult.error?.message ||
           memberResult.error?.message ||
+          assignmentResult.error?.message ||
           "Gagal mendapatkan data."
       );
     } else {
-      setTasks((taskResult.data || []) as Task[]);
+      const assignmentRows = assignmentResult.data || [];
+      const loadedTasks = (taskResult.data || []).map((task: any) => ({
+        ...task,
+        assignee_ids: assignmentRows
+          .filter((assignment: any) => assignment.task_id === task.id)
+          .map((assignment: any) => assignment.member_id),
+      })) as Task[];
+      setTasks(loadedTasks);
       setMembers((memberResult.data || []) as Member[]);
     }
 
@@ -131,7 +141,8 @@ export default function Home() {
         status: "Pending",
         priority,
         due_date: dueDate || null,
-        assignee_id: assigneeId || null,
+        // Keep the legacy field populated with the first assignee for compatibility.
+        assignee_id: assigneeIds[0] || null,
       })
       .select()
       .single();
@@ -141,12 +152,27 @@ export default function Home() {
       return;
     }
 
-    setTasks((current) => [data as Task, ...current]);
+    if (assigneeIds.length > 0) {
+      const { error: assignmentError } = await supabase
+        .from("task_assignees")
+        .insert(assigneeIds.map((memberId) => ({
+          task_id: data.id,
+          member_id: memberId,
+        })));
+
+      if (assignmentError) {
+        await supabase.from("tasks").delete().eq("id", data.id);
+        showNotice("Gagal simpan assignees: " + assignmentError.message);
+        return;
+      }
+    }
+
+    setTasks((current) => [{ ...(data as Task), assignee_ids: [...assigneeIds] }, ...current]);
     setTitle("");
     setDescription("");
     setPriority("Medium");
     setDueDate("");
-    setAssigneeId("");
+    setAssigneeIds([]);
     showNotice("Task berjaya ditambah!");
   }
 
@@ -156,7 +182,7 @@ export default function Home() {
     setEditDescription(task.description || "");
     setEditPriority(task.priority);
     setEditDueDate(task.due_date || "");
-    setEditAssigneeId(task.assignee_id || "");
+    setEditAssigneeIds(task.assignee_ids || (task.assignee_id ? [task.assignee_id] : []));
   }
 
   function cancelEdit() {
@@ -165,7 +191,7 @@ export default function Home() {
     setEditDescription("");
     setEditPriority("Medium");
     setEditDueDate("");
-    setEditAssigneeId("");
+    setEditAssigneeIds([]);
   }
 
   async function saveEdit(e: React.FormEvent) {
@@ -183,7 +209,7 @@ export default function Home() {
       description: editDescription.trim() || null,
       priority: editPriority,
       due_date: editDueDate || null,
-      assignee_id: editAssigneeId || null,
+      assignee_id: editAssigneeIds[0] || null,
     };
 
     const { data, error } = await supabase
@@ -193,21 +219,50 @@ export default function Home() {
       .select()
       .single();
 
-    setSavingEdit(false);
-
     if (error) {
+      setSavingEdit(false);
       showNotice("Gagal edit task: " + error.message);
       return;
     }
 
+    const { error: clearAssignmentError } = await supabase
+      .from("task_assignees")
+      .delete()
+      .eq("task_id", editingTask.id);
+
+    if (clearAssignmentError) {
+      setSavingEdit(false);
+      showNotice("Gagal kemas kini assignees: " + clearAssignmentError.message);
+      return;
+    }
+
+    if (editAssigneeIds.length > 0) {
+      const { error: assignmentError } = await supabase
+        .from("task_assignees")
+        .insert(editAssigneeIds.map((memberId) => ({
+          task_id: editingTask.id,
+          member_id: memberId,
+        })));
+
+      if (assignmentError) {
+        setSavingEdit(false);
+        showNotice("Gagal simpan assignees: " + assignmentError.message);
+        await loadData();
+        return;
+      }
+    }
+
+    const updatedTask = { ...(data as Task), assignee_ids: [...editAssigneeIds] };
+    setSavingEdit(false);
+
     setTasks((current) =>
       current.map((task) =>
-        task.id === editingTask.id ? (data as Task) : task
+        task.id === editingTask.id ? updatedTask : task
       )
     );
 
     setSelectedTask((current) =>
-      current?.id === editingTask.id ? (data as Task) : current
+      current?.id === editingTask.id ? updatedTask : current
     );
 
     cancelEdit();
@@ -304,9 +359,11 @@ export default function Home() {
     }
 
     setTasks((current) =>
-      current.map((task) =>
-        task.assignee_id === id ? { ...task, assignee_id: null } : task
-      )
+      current.map((task) => ({
+        ...task,
+        assignee_id: task.assignee_id === id ? null : task.assignee_id,
+        assignee_ids: (task.assignee_ids || []).filter((memberId) => memberId !== id),
+      }))
     );
 
     setMembers((current) => current.filter((member) => member.id !== id));
@@ -315,13 +372,16 @@ export default function Home() {
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((task) => {
-      const member = members.find((m) => m.id === task.assignee_id);
+      const taskAssigneeIds = task.assignee_ids || (task.assignee_id ? [task.assignee_id] : []);
+      const taskAssigneeNames = taskAssigneeIds
+        .map((id) => members.find((member) => member.id === id)?.name || "")
+        .join(" ");
       const searchText = search.trim().toLowerCase();
 
       const matchesSearch =
         task.title.toLowerCase().includes(searchText) ||
         (task.description || "").toLowerCase().includes(searchText) ||
-        (member?.name || "").toLowerCase().includes(searchText);
+        taskAssigneeNames.toLowerCase().includes(searchText);
 
       const matchesStatus =
         filter === "All" || task.status === filter;
@@ -331,8 +391,8 @@ export default function Home() {
 
       const matchesAssignee =
         assigneeFilter.length === 0 ||
-        (assigneeFilter.includes("Unassigned") && !task.assignee_id) ||
-        (task.assignee_id !== null && assigneeFilter.includes(task.assignee_id));
+        (assigneeFilter.includes("Unassigned") && taskAssigneeIds.length === 0) ||
+        taskAssigneeIds.some((id) => assigneeFilter.includes(id));
 
       return (
         matchesSearch &&
@@ -351,8 +411,25 @@ export default function Home() {
     ? Math.round((completed / tasks.length) * 100)
     : 0;
 
-  function memberNameFor(id: string | null) {
-    return members.find((m) => m.id === id)?.name || "Unassigned";
+  function memberNamesFor(task: Task) {
+    const ids = task.assignee_ids || (task.assignee_id ? [task.assignee_id] : []);
+    if (ids.length === 0) return "Unassigned";
+    return ids
+      .map((id) => members.find((member) => member.id === id)?.name)
+      .filter(Boolean)
+      .join(", ") || "Unassigned";
+  }
+
+  function toggleAssignee(
+    current: string[],
+    memberId: string,
+    checked: boolean,
+    update: (next: string[]) => void
+  ) {
+    update(checked
+      ? (current.includes(memberId) ? current : [...current, memberId])
+      : current.filter((id) => id !== memberId)
+    );
   }
 
   function initials(name: string) {
@@ -399,7 +476,7 @@ export default function Home() {
                   {task.description && <small>{task.description}</small>}
                 </td>
 
-                <td>{memberNameFor(task.assignee_id)}</td>
+                <td>{memberNamesFor(task)}</td>
                 <td>{task.due_date || "—"}</td>
 
                 <td>
@@ -601,17 +678,26 @@ export default function Home() {
                       />
                     </label>
 
-                    <label>
-                      Assigned To
-                      <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-                        <option value="">Unassigned</option>
-                        {members.map((member) => (
-                          <option key={member.id} value={member.id}>
-                            {member.name}
-                          </option>
+                    <div className="multiAssignField">
+                      <span className="multiAssignLabel">Assigned To</span>
+                      <div className="multiAssignOptions">
+                        {members.length === 0 ? (
+                          <small className="muted">Add team members first.</small>
+                        ) : members.map((member) => (
+                          <label className="multiAssignOption" key={member.id}>
+                            <input
+                              type="checkbox"
+                              checked={assigneeIds.includes(member.id)}
+                              onChange={(e) => toggleAssignee(assigneeIds, member.id, e.target.checked, setAssigneeIds)}
+                            />
+                            <span>{member.name}</span>
+                          </label>
                         ))}
-                      </select>
-                    </label>
+                      </div>
+                      <small className="multiAssignHint">
+                        {assigneeIds.length === 0 ? "No assignee selected" : `${assigneeIds.length} member(s) selected`}
+                      </small>
+                    </div>
 
                     <label>
                       Due Date
@@ -831,7 +917,9 @@ export default function Home() {
                   ) : (
                     <div className="memberGrid">
                       {members.map((member) => {
-                        const assigned = tasks.filter((t) => t.assignee_id === member.id).length;
+                        const assigned = tasks.filter((t) =>
+                          (t.assignee_ids || (t.assignee_id ? [t.assignee_id] : [])).includes(member.id)
+                        ).length;
 
                         return (
                           <div className="memberCard" key={member.id}>
@@ -914,7 +1002,9 @@ export default function Home() {
                         <div className="workloadItem" key={member.id}>
                           <span>{member.name}</span>
                           <strong>
-                            {tasks.filter((t) => t.assignee_id === member.id).length} tasks
+                            {tasks.filter((t) =>
+                              (t.assignee_ids || (t.assignee_id ? [t.assignee_id] : [])).includes(member.id)
+                            ).length} tasks
                           </strong>
                         </div>
                       ))}
@@ -968,7 +1058,7 @@ export default function Home() {
 
               <div className="detailItem">
                 <span className="detailLabel">ASSIGNED TO</span>
-                <strong>{memberNameFor(selectedTask.assignee_id)}</strong>
+                <strong>{memberNamesFor(selectedTask)}</strong>
               </div>
 
               <div className="detailItem">
@@ -1046,20 +1136,24 @@ export default function Home() {
                 />
               </label>
 
-              <label>
-                Assigned To
-                <select
-                  value={editAssigneeId}
-                  onChange={(e) => setEditAssigneeId(e.target.value)}
-                >
-                  <option value="">Unassigned</option>
+              <div className="multiAssignField">
+                <span className="multiAssignLabel">Assigned To</span>
+                <div className="multiAssignOptions editMultiAssignOptions">
                   {members.map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.name}
-                    </option>
+                    <label className="multiAssignOption" key={member.id}>
+                      <input
+                        type="checkbox"
+                        checked={editAssigneeIds.includes(member.id)}
+                        onChange={(e) => toggleAssignee(editAssigneeIds, member.id, e.target.checked, setEditAssigneeIds)}
+                      />
+                      <span>{member.name}</span>
+                    </label>
                   ))}
-                </select>
-              </label>
+                </div>
+                <small className="multiAssignHint">
+                  {editAssigneeIds.length === 0 ? "No assignee selected" : `${editAssigneeIds.length} member(s) selected`}
+                </small>
+              </div>
 
               <div className="editFormGrid">
                 <label>
@@ -1180,6 +1274,13 @@ export default function Home() {
 
         .formPanel { padding-bottom: 22px; }
         .taskForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: end; }
+        .multiAssignField { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+        .multiAssignLabel { color: #617268; font-size: 10px; font-weight: 600; }
+        .multiAssignOptions { display: flex; flex-wrap: wrap; gap: 7px 12px; border: 1px solid #dfe8e1; border-radius: 7px; padding: 9px 10px; min-height: 40px; max-height: 105px; overflow-y: auto; background: #fff; }
+        .multiAssignOption { display: flex; flex-direction: row; align-items: center; gap: 6px; color: #344e3e; font-size: 10px; font-weight: 400; cursor: pointer; }
+        .multiAssignOption input { width: 14px; height: 14px; margin: 0; accent-color: #1d5a3d; }
+        .multiAssignHint { color: #87948c; font-size: 9px; }
+        .editMultiAssignOptions { max-height: 130px; }
         .memberForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 14px; align-items: end; }
         label { display: flex; flex-direction: column; gap: 7px; color: #617268; font-size: 10px; font-weight: 600; }
         input, select, textarea { width: 100%; border: 1px solid #dfe8e1; border-radius: 7px; padding: 11px 10px; outline: none; background: #fff; color: #344e3e; font-size: 11px; min-width: 0; }
